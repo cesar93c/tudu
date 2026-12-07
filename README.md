@@ -64,21 +64,18 @@ Switch to **Notes** in the top bar. Each side keeps its own views, filters and l
 
 ## Using TuDú from an AI assistant (MCP server)
 
-`mcp/server.js` is a local [MCP](https://modelcontextprotocol.io) server: any AI app that supports MCP (Claude Code, Claude Desktop, Cursor, VS Code…) can read and change your tasks, notes and fields, working directly on the files in your folder. Nothing leaves your Mac except what you ask the assistant about, which goes to its AI model like anything else you share in a chat. The examples below use Claude Code.
+TuDú comes with a local [MCP](https://modelcontextprotocol.io) connector: any AI app that supports MCP (Claude Code, Claude Desktop, Cursor, VS Code…) can read and change your tasks, notes and fields, working directly on the files in your folder. Nothing leaves your Mac except what you ask the assistant about, which goes to its AI model like anything else you share in a chat. The examples below use Claude Code.
 
-**Set up** (Node.js 20+, no `npm install` needed), with the folder you chose in TuDú:
+**Set up** (needs [Node.js](https://nodejs.org/en/download) 20 or later, and your tasks saved to a folder): open **Settings › MCP Connector**. TuDú puts the connector, `tudu-mcp.mjs`, in your TuDú folder (next to `todos.json`) and shows one line to copy into Terminal:
 
-```bash
-claude mcp add tudu -s user -e TUDU_DIR="$HOME/Documents/Todos" -- node "$PWD/mcp/server.js"
-```
+- **Claude Code:** the line registers it (`claude mcp add tudu -s user …`, replacing an earlier `tudu`). Restart Claude Code.
+- **Other apps:** the line prints the `mcpServers` entry with your folder's full path, to add to the app's MCP settings. Restart the app.
 
-Run it from this repository's folder (`$PWD`), or write the full path to `mcp/server.js`. Other MCP apps (Claude Desktop, Cursor, VS Code…) take the same server as a JSON entry in their MCP settings, with full paths:
+There is nothing to type: the connector works on the folder it's in, and the line finds it with Spotlight (the newest one, if several folders have the same name). If Spotlight can't find it (a folder it doesn't index), type `node `, drag `tudu-mcp.mjs` from your folder into Terminal, add ` setup claude` (or ` setup json`) and press Return. TuDú replaces the file when a new version of the app has a newer connector, so it always matches the app; keep it in the folder.
 
-```json
-{ "mcpServers": { "tudu": { "command": "node", "args": ["/Users/you/tudu/mcp/server.js"], "env": { "TUDU_DIR": "/Users/you/Documents/Todos" } } } }
-```
+From this repository you can also run the source directly: `claude mcp add tudu -s user -e TUDU_DIR="$HOME/Documents/Todos" -- node "$PWD/mcp/server.js"`.
 
-In TuDú, **Settings › AI assistant** builds either one with your paths, ready to copy. Then ask Claude things like "what's overdue?", "find my notes about the ClientX budget", "add a task to call Ana on Friday #ClientX", or use the prompts `/mcp__tudu__suggest_tags` (fill in missing projects or owners) and `/mcp__tudu__capture` (turn an email or meeting from another connector into tasks or a note).
+Then ask Claude things like "what's overdue?", "find my notes about the ClientX budget", "add a task to call Ana on Friday #ClientX", or use the prompts `/mcp__tudu__suggest_tags` (fill in missing projects or owners) and `/mcp__tudu__capture` (turn an email or meeting from another connector into tasks or a note).
 
 | Tools | What they do |
 |---|---|
@@ -91,7 +88,7 @@ In TuDú, **Settings › AI assistant** builds either one with your paths, ready
 
 **Nothing is written without your confirmation.** The write tools only prepare a change and show a summary (before → after). `apply_changes` then asks you in a dialog with every summary; only *Accept* writes. Claude is also told to ask which notes to read (and how many tokens they are) before reading them.
 
-If your client can't show that dialog, the server refuses to write. You can instead start it with `TUDU_CONFIRM=client` (add `-e TUDU_CONFIRM=client` to the command above) and make Claude Code always ask before `apply_changes`, in `~/.claude/settings.json`:
+If your client can't show that dialog, the server refuses to write. You can instead start it with `TUDU_CONFIRM=client` (put `TUDU_CONFIRM=client ` in front of `node` in the Terminal line from Settings, and run it again) and make Claude Code always ask before `apply_changes`, in `~/.claude/settings.json`:
 
 ```json
 { "permissions": { "ask": ["mcp__tudu__apply_changes"] } }
@@ -147,12 +144,13 @@ The note editor is [Tiptap](https://tiptap.dev) (MIT), prebuilt into `vendor/edi
 ```bash
 npm install            # dev dependencies (Tiptap, esbuild), 3-day release cooldown in .npmrc
 npm run build:editor   # editor/index.js → vendor/editor.js (fails on a non-permissive license)
+npm run build:mcp      # mcp/ (+ the src/ modules it uses) → vendor/tudu-mcp.mjs, after changing any of them
 ```
 
 ```bash
 npm start        # http://localhost:8080
 npm test         # unit tests (node:test)
-npm run check    # syntax check + service-worker file list + tests
+npm run check    # syntax check + service-worker file list + MCP connector up to date + tests
 ```
 
 The service worker (offline cache) is only registered on the deployed site, not on `localhost`, so you always see fresh code while developing.
@@ -179,10 +177,12 @@ src/
   frontmatter.js      YAML header of note files, keeping other apps' keys (pure)
   storage.js          Folder (File System Access API), localStorage, IndexedDB, export/import
   store.js            State, change notifications, debounced saving; notes saved file by file; reloads and conflict backups when other apps change the files
+  connector.js        Puts the MCP connector in the folder and keeps it current; the Terminal setup line
   app.js              Wiring, keyboard shortcuts
-  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, AI assistant, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, celebrations (celebrate.js: the dog)
-mcp/                  Local MCP server (Node, no dependencies), not part of the website
+  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, celebrations (celebrate.js: the dog)
+mcp/                  Local MCP server (Node, no dependencies), built into vendor/tudu-mcp.mjs
   server.js           MCP over stdio (JSON-RPC), confirmation dialog, apply
+  setup.js            `setup claude|json`: register with Claude Code, or print the JSON entry
   tools.js            Tool and prompt definitions, server instructions
   read.js             Read tools (pure)
   changes.js          Write tools: prepare a summary, run on confirm (pure)
@@ -190,6 +190,7 @@ mcp/                  Local MCP server (Node, no dependencies), not part of the 
   folder.js           Reading the folder, backups, atomic writes
 editor/index.js       Note editor source (Tiptap), built into vendor/editor.js
 vendor/editor.js      Prebuilt editor, loaded when a note opens (generated: don't edit)
+vendor/tudu-mcp.mjs   The MCP server in one file, which TuDú copies into your folder (npm run build:mcp; generated: don't edit)
 docs/specs/           Feature specs
 tests/                Unit tests for the pure modules, the store, and the MCP server (against a temporary folder)
 ```
@@ -207,5 +208,5 @@ Every push to `main` runs `npm run check` and deploys to **GitHub Pages** via `.
 - **Owner:** Cesar Requena.
 - **Data:** personal tasks, stored only on the user's machine. The public repo contains code only.
 - **Variables / secrets:** none.
-- **Dependencies:** none at runtime (the app and the MCP server). Dev only: Tiptap (MIT) and esbuild, to build `vendor/editor.js`; `.npmrc` sets a 3-day release-age cooldown.
+- **Dependencies:** none at runtime (the app and the MCP server). Dev only: Tiptap (MIT) and esbuild, to build `vendor/editor.js` and `vendor/tudu-mcp.mjs`; `.npmrc` sets a 3-day release-age cooldown.
 - **Recovery:** your data is a plain JSON file. Back it up with Time Machine/iCloud, or **Export**. Changes made through the MCP server can be undone from `.tudu-backups/` (see above). To roll back the app, revert the commit on `main`; the deploy reruns.

@@ -636,22 +636,27 @@ textarea:focus {
   border-radius: 0;
 }
 
-/* Settings › AI assistant (MCP) */
-.mcp-fields {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 16px;
+/* Settings › MCP Connector */
+.mcp-requirement,
+.mcp-status {
+  margin-bottom: 12px;
 }
-.mcp-fields label {
+.mcp-status {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin-top: 6px;
-  font-weight: 500;
+  align-items: flex-start;
+  gap: 6px 8px;
 }
-.mcp-fields input {
-  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+.mcp-fallback {
+  margin-bottom: 10px;
+}
+.mcp-status > span {
+  flex: 1 1 12em;
+}
+.mcp-status .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--success);
 }
 .mcp-step {
   margin-bottom: 6px;
@@ -3478,10 +3483,6 @@ body[data-side='notes'] #quick-add-submit {
 }
 .mcp-format {
   margin-bottom: 10px;
-}
-.mcp-note {
-  margin: -4px 0 8px;
-  color: var(--date-tomorrow);
 }
 /* The tab row scrolls sideways on a phone, which would clip an outside focus ring. */
 .settings-tab:focus-visible {

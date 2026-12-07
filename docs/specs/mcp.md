@@ -1,6 +1,6 @@
 # Local MCP server
 
-Status: built, pending manual verification · 2026-12-05
+Status: built, pending manual verification · 2026-12-05 (connector in the folder: 2026-12-07)
 
 ## Goal
 
@@ -44,8 +44,8 @@ the server's own backups (below), plus Time Machine/iCloud.
 ### Setup
 
 1. `node mcp/server.js` with `TUDU_DIR=/path/to/folder` starts a stdio MCP server. Without
-   `TUDU_DIR`, or with a folder that has no `todos.json`, it exits with a message that says what
-   to set. The README shows the one-line `claude mcp add` command to register it.
+   `TUDU_DIR` it serves the folder the file is in (the connector in the user's folder, 38). With a
+   folder that has no `todos.json`, it exits with a message that says what to do.
 2. The server never reads or writes outside `TUDU_DIR`. Paths from tool arguments (note file
    names) that would leave `TUDU_DIR/notes/` are rejected.
 3. Tool inputs and outputs use names, not ids: field names ("Project"), option labels ("ClientX"),
@@ -162,6 +162,30 @@ the server's own backups (below), plus Time Machine/iCloud.
     message) into proposed tasks and/or a note with fields filled in, show them, and apply after
     confirmation.
 
+### Connector in the folder (added 2026-12-07)
+
+The first setup asked for two full paths (the browser can't see them): the TuDú folder, guessed
+as `~/Documents/<name>` and saved on first view, so it went stale; and where the repository was
+cloned, which people using the website don't have. Decided with the user: the folder is always
+the one TuDú saves to, with nothing to edit; no folder, no MCP; the server goes in that folder.
+
+38. `npm run build:mcp` bundles the server into `vendor/tudu-mcp.mjs` (one file, no packages,
+    `.mjs` so Node reads it as a module with no `package.json` around), published with the site.
+    `npm run check` fails when it wasn't rebuilt after a change to its sources.
+39. **Settings › MCP Connector** (was "AI assistant"): without a folder it only says to choose one
+    (with the button), or to reconnect. With one, opening it writes `tudu-mcp.mjs` to the folder,
+    or rewrites it if it differs, and says so; on failure it says why, with Try again.
+40. It shows the requirement (Node.js 20+, with a link to nodejs.org) and one Terminal line, for
+    Claude Code or Other apps, with Copy. The line finds the connector with Spotlight (`mdfind`,
+    the folder's name; the newest if several) and runs `node <it> setup claude|json`. If nothing
+    is found it says to wait and retry, or to drag the file into Terminal.
+41. `setup claude` runs `claude mcp remove tudu -s user` (ignoring "not found") and
+    `claude mcp add tudu -s user -- node <full path>`, then says which folder is connected.
+    `setup json` prints the `mcpServers` entry with the full path. Neither works without a
+    `todos.json` next to the file. `TUDU_DIR` and `TUDU_CONFIRM` set for the setup are passed on.
+42. On every start with the folder connected, TuDú replaces a `tudu-mcp.mjs` that differs from its
+    own (never creates one), so the server matches the app's data format.
+
 ## Design notes
 
 - `mcp/server.js` imports the app's pure modules (`model.js`, `query.js`, `quickadd.js`,
@@ -173,8 +197,12 @@ the server's own backups (below), plus Time Machine/iCloud.
   ~17 packages (express, hono, jose…) meant for HTTP servers, and the local npm (11.4) doesn't
   apply the `.npmrc` cooldown. MCP over stdio is newline-delimited JSON-RPC, so `server.js`
   implements the few methods needed (initialize, ping, tools/*, prompts/*, and sending
-  `elicitation/create`). `mcp/` is not part of the GitHub Pages artifact (the deploy copies
-  named files).
+  `elicitation/create`). `mcp/` itself is not part of the GitHub Pages artifact (the deploy copies
+  named files); its bundle `vendor/tudu-mcp.mjs` is (38). The repository is public, so this
+  publishes nothing new.
+- Why Spotlight (40): the File System Access API gives the folder's name only. The connector
+  knows its own path, so Terminal finds it and it registers itself. CI has no `npm install`, so
+  `check.js` compares a hash of the bundle's inputs (written in its header) instead of rebuilding.
 - Pending changes live in the server's memory only; restarting the server drops them.
 - A change records the modified time of each file it reads; apply compares them (19).
 - The app's conflict check (33) uses the file's modified time rather than `updatedAt`, so it also
@@ -212,3 +240,9 @@ the server's own backups (below), plus Time Machine/iCloud.
     TuDú reports the conflict on its next save and its version is in `.tudu-backups/`.
   - Edit a note in TuDú while the server appends to it: both versions survive.
   - Backups older than 7 days are removed on the next apply.
+- Connector (38–42), on the deployed site with a real folder:
+  - Settings › MCP Connector with no folder: only "Choose a folder first" and the button.
+  - With a folder: `tudu-mcp.mjs` appears next to `todos.json`; the pane says so.
+  - Paste the Claude Code line in Terminal: `claude mcp list` shows `tudu` with that path; a new
+    Claude Code session lists the tools. Other apps: the printed JSON has the full path.
+  - After a deploy that changes the connector, reopening TuDú updates the file in the folder.

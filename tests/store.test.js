@@ -299,6 +299,20 @@ test('Reconnect says so when the browser refuses access without asking', async (
   assert.match(store.errorMessage, /Todos/);
 });
 
+test('Reconnect, once the browser allows it, saves to the folder again', async () => {
+  const folder = new FakeDir('Todos');
+  let allowed = false;
+  const store = await connected(folder, { permission: async (_handle, ask) => (allowed ||= ask) });
+  assert.equal(store.status, 'needs-permission');
+  await store.reconnect();
+  await store.settled();
+  assert.equal(store.status, 'connected');
+  store.update((data) => addTask(data, { title: 'After reconnecting' }));
+  await store.flush();
+  await store.settled();
+  assert.match(await folder.read('todos.json'), /After reconnecting/);
+});
+
 // ---- Other apps changing the same files (e.g. the MCP server) ---------------------
 
 /** Records 'conflict' and 'reloaded' events. */
@@ -388,4 +402,22 @@ test('the open note renamed by another app (no unsaved edits) is the same note, 
   store.update(() => {});
   await store.settled();
   assert.deepEqual(await folder.list(), ['Kickoff ClientX.md']);
+});
+
+test('the MCP connector: created only when asked, then kept identical to the app’s copy', async () => {
+  const folder = new FakeDir();
+  await folder.write('todos.json', '{"tasks":[]}');
+  const store = await connected(folder);
+  let fetched = 0;
+  const text = (t) => async () => (fetched++, t);
+  assert.equal(await store.putFolderFile('tudu-mcp.mjs', text('v1'), { create: false }), 'absent');
+  assert.equal(fetched, 0, 'nothing fetched when there is nothing to update');
+  assert.equal(await folder.read('tudu-mcp.mjs'), null);
+  assert.equal(await store.putFolderFile('tudu-mcp.mjs', text('v1'), { create: true }), 'written');
+  assert.equal(await folder.read('tudu-mcp.mjs'), 'v1');
+  assert.equal(await store.putFolderFile('tudu-mcp.mjs', text('v1'), { create: false }), 'current');
+  assert.equal(await store.putFolderFile('tudu-mcp.mjs', text('v2'), { create: false }), 'written');
+  assert.equal(await folder.read('tudu-mcp.mjs'), 'v2');
+  const locked = await connected(folder, { permission: async () => false });
+  assert.equal(await locked.putFolderFile('tudu-mcp.mjs', text('v3'), { create: true }), 'no-folder');
 });

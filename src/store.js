@@ -411,7 +411,11 @@ export function createStore(io = storage) {
     async reconnect() {
       if (!folder) return;
       try {
-        if (await io.hasPermission(folder, true)) await syncFromFolder();
+        if (await io.hasPermission(folder, true)) {
+          // Out of 'needs-permission' first: until then nothing is written to the folder.
+          setStatus('saving');
+          await syncFromFolder();
+        }
         // The browser said no without asking (dismissed before, or blocked in site settings):
         // say so and offer the folder picker, which grants access again.
         else setStatus('error', `The browser didn’t allow access to “${folder.name}”. Choose the folder again to keep saving there.`);
@@ -433,6 +437,25 @@ export function createStore(io = storage) {
       } catch (error) {
         setStatus('error', error?.message ?? 'Could not read folder');
       }
+    },
+
+    /**
+     * Keeps a file TuDú provides (the MCP connector) in the folder identical to the app's copy.
+     * Only creates it when asked (`create`); otherwise just updates one that's there.
+     * @param {string} name @param {() => Promise<string>} getText fetched only when needed
+     * @param {{ create: boolean }} options
+     * @returns {Promise<'written' | 'current' | 'absent' | 'no-folder'>}
+     */
+    putFolderFile(name, getText, { create }) {
+      return enqueue(async () => {
+        if (!folder || status === 'needs-permission') return 'no-folder';
+        const before = await io.readFolderText(dir(), name);
+        if (before === null && !create) return 'absent';
+        const text = await getText();
+        if (before === text) return 'current';
+        await io.writeFolderText(dir(), name, text);
+        return 'written';
+      });
     },
 
     async disconnect() {

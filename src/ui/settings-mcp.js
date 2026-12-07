@@ -1,73 +1,120 @@
-// Settings › "AI assistant (MCP)": how to register TuDú's local MCP server (mcp/server.js) with any
-// MCP app, as a JSON "mcpServers" entry or Claude Code's `claude mcp add` command. The browser can't
-// see full paths, so the two folders are typed once (remembered in this browser).
+// Settings › "MCP Connector": lets an AI app that supports MCP read and change the tasks and notes.
+// TuDú puts the connector (tudu-mcp.mjs, the server in mcp/) in the folder it saves to, and it serves
+// that same folder, so there is nothing to type: one Terminal line finds it and registers it.
+// Without a folder there's nothing to connect to.
 
+import { CONNECTOR_FILE, setupCommand, syncConnector } from '../connector.js';
 import { folderSupported } from '../storage.js';
 import { fill, h, icon } from './dom.js';
 
 const KEY = 'simple-todo:mcp-setup';
+const NODE_URL = 'https://nodejs.org/en/download';
 
-/** @returns {{ folder?: string, code?: string, format?: string }} */
-function loadPaths() {
+/** @returns {'claude' | 'json'} the format last picked (remembered in this browser) */
+function loadFormat() {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {};
+    return JSON.parse(localStorage.getItem(KEY) ?? '{}')?.format === 'json' ? 'json' : 'claude';
   } catch {
-    return {};
+    return 'claude';
   }
 }
 
-/** @param {{ folder: string, code: string, format: string }} paths */
-function savePaths(paths) {
+/** @param {'claude' | 'json'} format */
+function saveFormat(format) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(paths));
+    localStorage.setItem(KEY, JSON.stringify({ format }));
   } catch {
-    // Storage blocked: they're typed again next time.
+    // Storage blocked: Claude Code next time.
   }
 }
-
-/** The `claude mcp add` line (as in the README). @param {string} folder @param {string} code */
-export function mcpCommand(folder, code) {
-  // Double quotes keep spaces together and still expand $HOME.
-  const quote = (text) => `"${text.replace(/["\\`]/g, (c) => `\\${c}`)}"`;
-  return `claude mcp add tudu -s user -e TUDU_DIR=${quote(folder)} -- node ${quote(serverPath(code))}`;
-}
-
-/** The "mcpServers" entry most MCP apps read from a JSON settings file. @param {string} folder @param {string} code */
-export function mcpJson(folder, code) {
-  return JSON.stringify({ mcpServers: { tudu: { command: 'node', args: [serverPath(code)], env: { TUDU_DIR: folder } } } }, null, 2);
-}
-
-/** @param {string} code */
-const serverPath = (code) => `${code.replace(/\/+$/, '')}/mcp/server.js`;
 
 const FORMATS = {
-  json: { label: 'JSON settings', step: 'Add this to your AI app’s MCP settings (in its mcpServers list), then restart it:' },
   claude: { label: 'Claude Code', step: 'Run this once in Terminal, then restart Claude Code:' },
+  json: { label: 'Other apps', step: 'Run this once in Terminal. It prints the settings to add to your AI app’s MCP settings (its mcpServers list), with your folder’s full path. Then restart the app:' },
 };
 
-/** Draws Settings › AI assistant into the settings dialog's panel. @param {HTMLElement} panel */
+/** What the pane shows depends on this; Settings redraws it when it changes. */
+export const mcpPaneKey = (store) => `${store.folderName}|${store.status === 'needs-permission'}`;
+
+/** Draws Settings › MCP Connector into the settings dialog's panel. @param {HTMLElement} panel */
 export function renderMcpPane(panel, ctx) {
   const { store } = ctx;
-  const saved = loadPaths();
-  let format = /** @type {keyof typeof FORMATS} */ (saved.format === 'claude' ? 'claude' : 'json');
-  const folderInput = h('input', {
-    id: 'mcp-folder',
-    value: saved.folder ?? `$HOME/Documents/${store.folderName || 'Todos'}`,
-    autocomplete: 'off',
-    spellcheck: 'false',
-  });
-  const codeInput = h('input', { id: 'mcp-code', value: saved.code ?? '$HOME/tudu', autocomplete: 'off', spellcheck: 'false' });
+  panel.dataset.mcpKey = mcpPaneKey(store);
+  const requirement = h(
+    'p',
+    { class: 'mcp-requirement small' },
+    h('strong', null, 'Needs Node.js'),
+    ' 20 or later on this Mac (free). ',
+    h('a', { class: 'text-link', href: NODE_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Download Node.js', h('span', { class: 'visually-hidden' }, ' (opens in a new tab)')),
+  );
+  const rerender = () => panel.isConnected && renderMcpPane(panel, ctx);
+  // After Choose folder / Reconnect / Try again the button is gone: focus what replaced it.
+  const rerenderAndFocus = () => {
+    rerender();
+    /** @type {HTMLElement | null} */ (panel.querySelector('.mcp-status, .banner button'))?.focus();
+  };
+
+  if (!folderSupported) {
+    return fill(panel,
+      h('div', { class: 'banner small' }, h('p', null, h('strong', null, 'This browser can’t save to a folder. '), 'The connector works on the files in your TuDú folder: open TuDú in Chrome or Edge on your Mac and choose a folder there.')),
+    );
+  }
+  if (!store.folderName) {
+    return fill(panel,
+      h(
+        'div',
+        { class: 'banner small' },
+        h('p', null, h('strong', null, 'Choose a folder first. '), 'The connector works on the files in your TuDú folder, so your tasks and notes need to be saved to one.'),
+        h('button', { type: 'button', class: 'btn primary', onclick: () => store.chooseFolder().then(rerenderAndFocus) }, icon('folder', 16), 'Choose folder'),
+      ),
+      requirement,
+    );
+  }
+  if (store.status === 'needs-permission') {
+    return fill(panel,
+      h(
+        'div',
+        { class: 'banner small' },
+        h('p', null, h('strong', null, `“${store.folderName}” needs access. `), 'Reconnect so TuDú can put the connector in it.'),
+        h('button', { type: 'button', class: 'btn primary', onclick: () => store.reconnect().then(rerenderAndFocus) }, 'Reconnect'),
+      ),
+      requirement,
+    );
+  }
+
+  let format = loadFormat();
+  const folderName = store.folderName;
+  // Where the connector is: written (or checked) every time this pane opens.
+  const status = h('p', { class: 'mcp-status small', role: 'status', tabindex: '-1' }, `Adding the connector to “${folderName}”…`);
+  syncConnector(store, true).then(
+    (result) => {
+      if (result === 'no-folder') return rerender();
+      fill(status, icon('check', 14), h('span', null, 'The connector (', h('code', null, CONNECTOR_FILE), `) is in “${folderName}”. TuDú keeps it up to date.`));
+    },
+    (error) => {
+      fill(status,
+        h('span', null, `Couldn’t add the connector to “${folderName}”: ${error?.message ?? error}.`),
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: rerenderAndFocus }, 'Try again'),
+      );
+    },
+  );
+
   const code = h('code', { id: 'mcp-command' });
   const step = h('p', { class: 'mcp-step', id: 'mcp-step' });
-  // JSON settings don't expand $HOME the way Terminal does.
-  const homeNote = h('p', { class: 'mcp-note small' }, 'In JSON settings write full paths (like /Users/you/…): $HOME isn’t expanded there.');
   const tabs = h('div', { class: 'seg mcp-format', role: 'group', 'aria-label': 'Format' });
+  const fallback = h('p', { class: 'muted small mcp-fallback' });
   const update = () => {
-    const paths = { folder: folderInput.value.trim(), code: codeInput.value.trim() };
-    savePaths({ ...paths, format });
-    code.textContent = format === 'claude' ? mcpCommand(paths.folder, paths.code) : mcpJson(paths.folder, paths.code);
+    code.textContent = setupCommand(folderName, format);
     step.textContent = FORMATS[format].step;
-    homeNote.hidden = !(format === 'json' && /\$HOME|~/.test(`${paths.folder}${paths.code}`));
+    fill(fallback,
+      'Not found? Spotlight doesn’t search every folder. In Terminal type ',
+      h('code', null, 'node'),
+      ' and a space, drag ',
+      h('code', null, CONNECTOR_FILE),
+      ` from “${folderName}” into the window, type `,
+      h('code', null, ` setup ${format}`),
+      ' and press Return.',
+    );
     fill(tabs,
       Object.entries(FORMATS).map(([key, f]) =>
         h(
@@ -77,7 +124,8 @@ export function renderMcpPane(panel, ctx) {
             class: 'seg-btn',
             'aria-pressed': String(key === format),
             onclick: () => {
-              format = /** @type {keyof typeof FORMATS} */ (key);
+              format = /** @type {'claude' | 'json'} */ (key);
+              saveFormat(format);
               update();
               /** @type {HTMLElement | null} */ (tabs.querySelector('[aria-pressed="true"]'))?.focus();
             },
@@ -87,22 +135,11 @@ export function renderMcpPane(panel, ctx) {
       ),
     );
   };
-  folderInput.addEventListener('input', update);
-  codeInput.addEventListener('input', update);
   update();
 
   fill(panel,
-    !folderSupported || !store.folderName
-      ? h('div', { class: 'banner small' }, h('p', null, h('strong', null, 'Choose a folder first. '), 'The server works on the files in it, so your tasks need to be saved to a folder.'))
-      : null,
-    h(
-      'div',
-      { class: 'mcp-fields' },
-      h('label', { for: 'mcp-folder' }, 'Your TuDú folder', h('span', { class: 'muted small' }, store.folderName ? `Full path of “${store.folderName}”` : 'Full path of the folder you chose')),
-      folderInput,
-      h('label', { for: 'mcp-code' }, 'TuDú’s code', h('span', { class: 'muted small' }, 'Where you cloned the TuDú repository')),
-      codeInput,
-    ),
+    requirement,
+    status,
     tabs,
     step,
     h(
@@ -127,7 +164,7 @@ export function renderMcpPane(panel, ctx) {
         'Copy',
       ),
     ),
-    homeNote,
+    fallback,
     h(
       'p',
       { class: 'muted small' },

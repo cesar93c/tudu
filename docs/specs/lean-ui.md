@@ -11,7 +11,7 @@ Less chrome around the tasks, with **no feature lost**. Chosen from the design e
   tabs hang from the bar's bottom edge like a browser's: the selected one opens onto the page, and
   the dog from the logo is its icon, hopping across when you switch (2026-12-05, chosen from eight
   switch ideas). About, which the logo used to open, is in Settings › About. Views are picked from the title ("All tasks ▾"). Everything occasional lives in **Settings**, in tabs: Fields & tags (where it
-  opens), Storage & backup, AI assistant, About. When the data isn't safe in a folder (only in this
+  opens), Storage & backup, MCP Connector, About. When the data isn't safe in a folder (only in this
   browser, the folder needs a click, or saving failed), a dot on Settings (amber, or red for an
   error) asks for attention and Settings opens on Storage & backup, whose tab carries the same dot.
 - **One-line tasks** in the list: title, then the first line of the description (muted), then the
@@ -20,9 +20,9 @@ Less chrome around the tasks, with **no feature lost**. Chosen from the design e
   adds a field the task doesn't have yet.
 - **New: theme** System / Light / Dark, in Settings' header (next to the title, on every tab).
   System by default until changed. Remembered in this browser.
-- **New: Settings › AI assistant (MCP)**: builds the setup for the local MCP server
-  (see `docs/specs/mcp.md`) from two paths typed once, ready to copy: a JSON `mcpServers` entry
-  (most MCP apps) or the `claude mcp add` command (Claude Code).
+- **New: Settings › MCP Connector** (named "AI assistant" until 2026-12-07): puts the local MCP
+  server in the folder and shows one Terminal line that registers it, nothing to type (see
+  `docs/specs/mcp.md`, "Connector in the folder").
 - **New: Settings › About**: what TuDú is, the signature (open source, local, author with link to
   LinkedIn) and the keyboard shortcuts.
 

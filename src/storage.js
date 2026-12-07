@@ -227,6 +227,25 @@ export async function readAttachment(handle, name) {
   }
 }
 
+// ---- Files TuDú provides in the folder (the MCP connector, tudu-mcp.mjs) ----------
+
+/** A text file at the folder's top level, or null if it isn't there. @param {FileSystemDirectoryHandle} handle @param {string} name */
+export async function readFolderText(handle, name) {
+  try {
+    return await (await (await handle.getFileHandle(name)).getFile()).text();
+  } catch (error) {
+    if (error?.name === 'NotFoundError') return null;
+    throw error;
+  }
+}
+
+/** @param {FileSystemDirectoryHandle} handle @param {string} name @param {string} text */
+export async function writeFolderText(handle, name, text) {
+  const writable = await (await handle.getFileHandle(name, { create: true })).createWritable();
+  await writable.write(text);
+  await writable.close();
+}
+
 // ---- Backups in the folder (.tudu-backups/<name>/) ----------------------------
 
 /**

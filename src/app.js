@@ -1,5 +1,6 @@
 // Entry point: wires the store, the view state and the UI together.
 
+import { syncConnector } from './connector.js';
 import { todayISO } from './dates.js';
 import { addView, defaultViewConfig, normalizeViewConfig, updateView } from './model.js';
 import { viewsOf } from './query.js';
@@ -379,7 +380,8 @@ setInterval(() => {
 // ---- Start ------------------------------------------------------------------
 
 render();
-store.init();
+// Then bring the MCP connector in the folder (if it's been added) up to date with this version.
+store.init().then(() => syncConnector(store, false)).catch((error) => console.warn('MCP connector not updated:', error));
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && location.hostname !== 'localhost') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

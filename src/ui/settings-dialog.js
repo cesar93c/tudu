@@ -1,19 +1,19 @@
 // Settings: one dialog for everything occasional, in tabs. Fields & tags (where it opens, unless
 // the data needs a folder: then Storage & backup), Storage & backup (folder, Export/Import),
-// AI assistant (MCP setup) and About (the signature).
+// MCP Connector (connecting an AI app) and About (the signature).
 
 import { exportFile, folderSupported, importFile } from '../storage.js';
 import { celebrate, celebrationOn, setCelebration } from './celebrate.js';
 import { clickedBackdrop, fill, h, icon } from './dom.js';
 import { renderFieldsPane } from './settings-fields.js';
-import { renderMcpPane } from './settings-mcp.js';
+import { mcpPaneKey, renderMcpPane } from './settings-mcp.js';
 import { getTheme, setTheme } from './theme.js';
 
 /** @typedef {'fields' | 'storage' | 'ai' | 'celebrations' | 'about'} Section */
 const SECTIONS = /** @type {const} */ ([
   { id: 'fields', label: 'Fields & tags', about: 'Describe tasks with fields. Pick-list values work as tags for filters and groups.' },
   { id: 'storage', label: 'Storage & backup', about: 'Where your tasks and notes are saved, and copies of them.' },
-  { id: 'ai', label: 'AI assistant', about: 'Let an AI app that supports MCP read and change your tasks and notes.' },
+  { id: 'ai', label: 'MCP Connector', about: 'Let an AI app that supports MCP (Claude Code, Claude Desktop, Cursor…) read and change your tasks and notes.' },
   { id: 'celebrations', label: 'Celebrations', about: 'When you complete a task, the dog from the logo celebrates. Remembered in this browser.' },
   { id: 'about', label: 'About', about: '' },
 ]);
@@ -52,8 +52,10 @@ export function refreshSettings(dialog, ctx) {
     if (dot) dot.remove();
     else tab.append(h('span', { class: `attention-dot status-${storageTone(ctx.store)}`, 'aria-hidden': 'true' }));
   }
-  if (current !== 'storage') return;
   const panel = /** @type {HTMLElement | null} */ (dialog.querySelector('.settings-panel'));
+  // MCP Connector: only when the folder (or access to it) changed, e.g. reconnected from the banner.
+  if (current === 'ai' && panel && panel.dataset.mcpKey !== mcpPaneKey(ctx.store)) return renderPanel(panel, ctx);
+  if (current !== 'storage') return;
   if (panel && !panel.contains(document.activeElement)) renderPanel(panel, ctx);
 }
 

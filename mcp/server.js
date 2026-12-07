@@ -2,15 +2,20 @@
 // TuDú's local MCP server: lets an AI assistant (Claude Code, or any MCP client that runs a local
 // stdio server) read and change the tasks, notes and fields in the user's TuDú folder.
 //
-//   TUDU_DIR=~/Documents/Todos node mcp/server.js
+// TuDú puts it in that folder as one file, tudu-mcp.mjs (built from here by scripts/build-mcp.js),
+// and the server works on the folder it's in:
+//
+//   node ~/Documents/Todos/tudu-mcp.mjs                 serve that folder
+//   node ~/Documents/Todos/tudu-mcp.mjs setup claude    register it with Claude Code (or: setup json)
+//   TUDU_DIR=~/Documents/Todos node mcp/server.js      from this repository: name the folder
 //
 // Speaks MCP (JSON-RPC 2.0, one message per line) on stdin/stdout; logs go to stderr.
 // Write tools only prepare changes; apply_changes writes them after the user confirms in a dialog
 // the client shows (MCP elicitation). See docs/specs/mcp.md.
 
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { todayISO } from '../src/dates.js';
@@ -19,6 +24,7 @@ import { OPERATIONS, createPending, preview, runOp } from './changes.js';
 import { UserError } from './common.js';
 import { commit, loadFolder, modifiedTime, plannedWrites, tasksJson } from './folder.js';
 import { getNotes, listFields, listTasks, runView, searchNotes } from './read.js';
+import { setup } from './setup.js';
 import { INSTRUCTIONS, PROMPTS, TOOLS, promptMessages } from './tools.js';
 
 const VERSION = '1.0.0';
@@ -195,13 +201,32 @@ export function folderFrom(value) {
 
 // ---- Run as a program ------------------------------------------------------------
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = folderFrom(process.env.TUDU_DIR);
-  if (!root || !existsSync(join(root, 'todos.json'))) {
+const self = fileURLToPath(import.meta.url);
+const realPath = (/** @type {string} */ path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+if (process.argv[1] && realPath(process.argv[1]) === realPath(self)) {
+  // TUDU_DIR names the folder; without it, the folder this file is in (where TuDú puts tudu-mcp.mjs).
+  const root = folderFrom(process.env.TUDU_DIR) ?? dirname(self);
+  const hasTasks = existsSync(join(root, 'todos.json'));
+  if (process.argv[2] === 'setup') {
+    const env = {
+      ...(process.env.TUDU_DIR ? { TUDU_DIR: root } : {}),
+      ...(process.env.TUDU_CONFIRM === 'client' ? { TUDU_CONFIRM: 'client' } : {}),
+    };
+    const out = (/** @type {string} */ text) => process.stdout.write(text);
+    process.exit(setup({ kind: process.argv[3], script: self, root, hasTasks, env, out }));
+  }
+  if (!hasTasks) {
     process.stderr.write(
-      root
+      process.env.TUDU_DIR
         ? `TuDú MCP: there is no todos.json in ${root}. Set TUDU_DIR to the folder you chose in TuDú (it has todos.json in it).\n`
-        : 'TuDú MCP: set TUDU_DIR to the folder you chose in TuDú, e.g. TUDU_DIR=~/Documents/Todos.\n',
+        : `TuDú MCP: there is no todos.json in ${root}. Use the tudu-mcp.mjs that TuDú puts in your folder (Settings › MCP Connector).\n`,
     );
     process.exit(1);
   }
@@ -213,6 +238,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     log: (text) => process.stderr.write(`TuDú MCP: ${text}\n`),
   });
   const lines = createInterface({ input: process.stdin });
+  /** @type {Set<Promise<void>>} */
+  const inFlight = new Set();
   lines.on('line', (line) => {
     if (!line.trim()) return;
     let message;
@@ -222,8 +249,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`);
       return;
     }
-    void server.receive(message);
+    const handling = server.receive(message);
+    inFlight.add(handling);
+    void handling.finally(() => inFlight.delete(handling));
   });
-  lines.on('close', () => process.exit(0));
+  // Answer what's already been asked before exiting.
+  lines.on('close', () => void Promise.allSettled([...inFlight]).then(() => process.exit(0)));
   process.stderr.write(`TuDú MCP: serving ${root}${confirm === 'client' ? ' (confirmation by the client’s permission prompt)' : ''}\n`);
 }
