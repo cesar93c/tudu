@@ -18,7 +18,7 @@ const SECTIONS = /** @type {const} */ ([
   { id: 'about', label: 'About', about: '' },
 ]);
 
-const REPO_URL = 'https://github.com/CesarRequena-RGA/tudu';
+const REPO_URL = 'https://github.com/cesar93c/tudu';
 const AUTHOR = 'Cesar Requena';
 const AUTHOR_URL = 'https://www.linkedin.com/in/cesar-requena-dalessio/';
 
