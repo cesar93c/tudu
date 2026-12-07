@@ -32,6 +32,6 @@ export function syncConnector(store, create) {
  */
 export function setupCommand(folderName, kind) {
   const quote = (/** @type {string} */ text) => `'${text.replace(/'/g, `'\\''`)}'`;
-  const find = `mdfind -name ${CONNECTOR_FILE} 2>/dev/null | grep -F ${quote(`/${folderName}/${CONNECTOR_FILE}`)} | tr '\\n' '\\0' | xargs -0 ls -t 2>/dev/null | head -1`;
+  const find = `mdfind -name ${CONNECTOR_FILE} 2>/dev/null | grep -F ${quote(`/${folderName}/${CONNECTOR_FILE}`)} | tr '\\n' '\\0' | xargs -0 -r ls -t 2>/dev/null | head -1`;
   return `f="$(${find})"; if [ -n "$f" ]; then node "$f" setup ${kind}; else echo "Not found yet: wait a few seconds and run it again."; fi`;
 }

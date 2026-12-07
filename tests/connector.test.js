@@ -11,6 +11,8 @@ import { claudeArgs, mcpJson, setup } from '../mcp/setup.js';
 test('setupCommand finds the connector in the named folder, quoting the name for the shell', () => {
   const line = setupCommand("Ana's Todos", 'claude');
   assert.match(line, /mdfind -name tudu-mcp\.mjs/);
+  // -r: GNU xargs (Linux) would otherwise run ls -t in the current folder when nothing is found.
+  assert.match(line, /xargs -0 -r ls -t/);
   assert.ok(line.includes(`grep -F '/Ana'\\''s Todos/tudu-mcp.mjs'`), line);
   assert.match(line, /node "\$f" setup claude;/);
   assert.match(setupCommand('Todos', 'json'), /setup json;/);
