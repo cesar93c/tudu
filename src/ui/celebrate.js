@@ -4,7 +4,7 @@
 // hidden from screen readers and never takes clicks. The animation and the sound are both on by
 // default, and each is turned off on its own in Settings › Celebrations (remembered in this browser).
 
-import { BARKS, CELEBRATIONS, pickBark, pickCelebration } from '../celebrate.js';
+import { BARKS, CELEBRATIONS, pickBark, pickCelebration, soundStart } from '../celebrate.js';
 
 /** @typedef {'animation' | 'sound'} CelebrationPart */
 const KEYS = { animation: 'simple-todo:celebrations', sound: 'simple-todo:celebration-sound' };
@@ -30,7 +30,13 @@ export function setCelebration(part, on) {
   } catch {
     sessionOff[part] = !on;
   }
-  if (!on && part === 'sound') playing?.pause();
+  if (!on && part === 'sound') {
+    try {
+      playing?.stop();
+    } catch {
+      // Already stopped.
+    }
+  }
 }
 
 /** @type {import('../celebrate.js').Celebration | null} */
@@ -54,10 +60,57 @@ export function celebrate(origin) {
   else showDog(kind);
 }
 
-/** One audio element per bark, made the first time it plays. @type {HTMLAudioElement[]} */
+// The bark is heard the moment the checkbox is clicked. An <audio> element takes a moment to start
+// (and loads its file on first use), so the barks are downloaded when the app opens, decoded into
+// Web Audio once the browser allows sound (the first click or key), and played from where the
+// bark starts, past the silence the recordings open with (soundStart). Without Web Audio, or
+// before a bark is ready, an <audio> element plays it as before.
+
+/** The barks' files, fetched when the app opens. @type {Promise<ArrayBuffer>[]} */
+const barkBytes = typeof window === 'undefined' ? [] : BARKS.map((b) => fetch(b.src).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText)))));
+barkBytes.forEach((p) => p.catch(() => {}));
+
+/** @type {AudioContext | null} */
+let audioContext = null;
+/** Each bark decoded, with where it starts (seconds). @type {({ buffer: AudioBuffer, start: number } | undefined)[]} */
+const decoded = [];
+
+/** Makes the audio context, inside a click or key press (browsers only allow sound after one). */
+function unlockAudio() {
+  try {
+    if (!audioContext) {
+      const Context = window.AudioContext ?? /** @type {any} */ (window).webkitAudioContext;
+      if (!Context) return;
+      audioContext = /** @type {AudioContext} */ (new Context());
+      const context = audioContext;
+      barkBytes.forEach((bytes, i) =>
+        bytes
+          .then((data) => context.decodeAudioData(data.slice(0)))
+          .then((buffer) => (decoded[i] = { buffer, start: soundStart(buffer.getChannelData(0), buffer.sampleRate) }))
+          .catch(() => {}),
+      );
+    }
+    if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+  } catch {
+    // No Web Audio: barks play through <audio> elements.
+  }
+}
+
+if (typeof document !== 'undefined') {
+  // pointerdown comes before the click on the checkbox, so the sound is ready by then. Touch
+  // screens allow sound only from pointerup or touchend.
+  const UNLOCK_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'keydown'];
+  const unlock = () => {
+    unlockAudio();
+    if (audioContext?.state === 'running') for (const type of UNLOCK_EVENTS) document.removeEventListener(type, unlock, true);
+  };
+  for (const type of UNLOCK_EVENTS) document.addEventListener(type, unlock, true);
+}
+
+/** One audio element per bark, made the first time it plays without Web Audio. @type {HTMLAudioElement[]} */
 const barkAudio = [];
 let lastBark = -1;
-/** @type {HTMLAudioElement | null} */
+/** What's barking now. @type {{ stop(): void } | null} */
 let playing = null;
 
 /** A bark other than the last one. One still playing stops, so two never overlap. */
@@ -65,15 +118,29 @@ function bark() {
   try {
     const i = pickBark({ last: lastBark });
     lastBark = i;
+    playing?.stop();
+    playing = null;
+    unlockAudio();
+    const ready = decoded[i];
+    if (audioContext && ready) {
+      const source = audioContext.createBufferSource();
+      source.buffer = ready.buffer;
+      const gain = audioContext.createGain();
+      gain.gain.value = BARKS[i].volume;
+      source.connect(gain).connect(audioContext.destination);
+      source.start(0, ready.start);
+      playing = { stop: () => source.stop() };
+      return;
+    }
     if (!barkAudio[i]) {
       barkAudio[i] = new Audio(BARKS[i].src);
       barkAudio[i].volume = BARKS[i].volume;
     }
-    playing?.pause();
-    playing = barkAudio[i];
-    playing.currentTime = 0;
+    const audio = barkAudio[i];
+    audio.currentTime = 0;
     // Refused (e.g. the browser blocks sound): the animation still plays.
-    playing.play().catch(() => {});
+    audio.play().catch(() => {});
+    playing = { stop: () => audio.pause() };
   } catch {
     // No audio support: the animation still plays.
   }

@@ -27,6 +27,22 @@ export const BARKS = /** @type {const} */ ([
 ]);
 
 /**
+ * Where the bark starts in a recording, in seconds: the recordings open with up to ~170 ms of
+ * near-silence, which would be heard as a delay after the click. That's the first sample louder
+ * than a tenth of the loudest, less a few milliseconds so the start of the bark isn't cut.
+ * @param {ArrayLike<number>} samples @param {number} sampleRate
+ */
+export function soundStart(samples, sampleRate) {
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+  if (!peak) return 0;
+  for (let i = 0; i < samples.length; i++) {
+    if (Math.abs(samples[i]) > peak * 0.1) return Math.max(0, i / sampleRate - 0.005);
+  }
+  return 0;
+}
+
+/**
  * Index of the bark to play: any of them, never the same one twice in a row.
  * @param {{ last?: number, count?: number, random?: () => number }} options
  */

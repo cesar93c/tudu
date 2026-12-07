@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BARKS, CELEBRATIONS, pickBark, pickCelebration } from '../src/celebrate.js';
+import { BARKS, CELEBRATIONS, pickBark, pickCelebration, soundStart } from '../src/celebrate.js';
 import { existsSync } from 'node:fs';
 
 /** Random numbers spread evenly over [0, 1), so every outcome shows up in proportion. */
@@ -68,4 +68,14 @@ test('barks: every file exists, at a volume the browser accepts', () => {
     assert.ok(existsSync(new URL(`../${src}`, import.meta.url)), src);
     assert.ok(volume > 0 && volume <= 1, src);
   }
+});
+
+test('a bark plays from where the sound starts, past the silence before it', () => {
+  const rate = 1000;
+  // 100 ms of faint noise, then the bark.
+  const samples = [...Array(100).fill(0.02), 0.5, -0.9, 0.7, 0.1];
+  assert.equal(soundStart(samples, rate), 0.095);
+  assert.equal(soundStart([0.8, 0.2, 0], rate), 0);
+  assert.equal(soundStart([0, 0, 0], rate), 0);
+  assert.equal(soundStart([], rate), 0);
 });
