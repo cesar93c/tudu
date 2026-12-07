@@ -24,6 +24,26 @@ Open the published app in **Chrome, Edge, Arc or Brave** and click **Choose fold
 - **After a browser restart** Chrome may ask you to click **Reconnect** once. Choose *Allow on every visit* to skip this.
 - **Safari / Firefox** can't save to a folder. Tasks stay in the browser; use **Export / Import** in Settings › Storage & backup for backups.
 
+### Where it works, and where it was tested
+
+TuDú is a personal project tested by one person, mostly on one Mac. This is what is known, and what isn't.
+
+| Platform | Expected to work | Tested |
+|---|---|---|
+| **Chrome on macOS** | Everything, including saving to a folder and installing as an app | **Yes.** This is where TuDú is built and used every day: by hand, and with automated browser runs (Playwright) of the real app |
+| **Edge, Arc, Brave on macOS** | Everything (same engine as Chrome) | No |
+| **Chrome / Edge on Windows or Linux** | Everything except the MCP connector's setup line, which uses macOS Spotlight | No |
+| **Safari on macOS** | Everything except saving to a folder: data stays in the browser | No |
+| **Firefox** | Everything except saving to a folder and installing as an app | No |
+| **iPhone / iPad (Safari)** | The phone layout (swipe, press-and-hold, + button, bottom sheets). No folder; add it to the Home Screen so Safari keeps the data | Only the layout, at phone size with touch in Chrome on a Mac. Not on a real device |
+| **Android (Chrome)** | The phone layout. Saving to a folder depends on the Android version | Only the layout, at phone size with touch in Chrome on a Mac. Not on a real device |
+
+- **Browser versions:** TuDú uses recent web features (popovers, `:has()`, `color-mix()`), so it needs a browser updated in 2024 or later. Older ones aren't supported.
+- **Accessibility:** keyboard use, visible focus and contrast in light and dark mode were checked in Chrome. VoiceOver and other screen readers, 200–400 % zoom and Windows high-contrast mode haven't been tested yet.
+- **The MCP connector** was tested with Claude Code on macOS, Node.js 20+.
+
+If something doesn't work on your device or browser, please [open an issue](../../issues).
+
 ### Quick add
 
 Type everything in one line:
