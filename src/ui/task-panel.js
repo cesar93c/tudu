@@ -519,79 +519,96 @@ function optionPicker({ id, field, options, selectedId, color, emptyLabel, onPic
 }
 
 function subtaskSection(task, edit) {
-  const done = task.subtasks.filter((s) => s.done).length;
+  const section = h('section', { class: 'panel-subtasks', 'aria-label': 'Subtasks' });
+  const list = h('ul', null, task.subtasks.map((sub) => subtaskRow(task, sub, edit)));
+  /** No heading until there are subtasks: "Add subtask" says it all. */
+  const heading = () => {
+    if (!task.subtasks.length) return false;
+    const done = task.subtasks.filter((s) => s.done).length;
+    return h('h3', null, 'Subtasks', h('span', { class: 'count' }, `${done}/${task.subtasks.length}`));
+  };
+  let shownHeading = heading();
+
   const addInput = h('input', {
     id: 'new-subtask',
     placeholder: '+ Add subtask',
     autocomplete: 'off',
     onkeydown: (e) => {
-      if (e.key !== 'Enter' || !e.target.value.trim()) return;
+      const title = e.target.value;
+      if (e.key !== 'Enter' || !title.trim()) return;
       e.preventDefault();
-      edit(() => addSubtask(task, e.target.value), true);
+      // Emptied first: the rebuild takes the box away, and a blur from that mustn't add it again.
+      e.target.value = '';
+      edit(() => addSubtask(task, title), true);
       document.getElementById('new-subtask')?.focus();
+    },
+    // Clicking elsewhere keeps what was typed, too. The new row is added in place rather than by
+    // rebuilding the panel, which would swap out whatever was clicked and lose that click.
+    onblur: (e) => {
+      const title = e.target.value;
+      if (!title.trim()) return;
+      e.target.value = '';
+      /** @type {any} */ let sub;
+      edit(() => (sub = addSubtask(task, title)));
+      list.append(subtaskRow(task, sub, edit));
+      const next = heading();
+      if (shownHeading) shownHeading.replaceWith(next);
+      else section.prepend(next);
+      shownHeading = next;
     },
   });
 
+  fill(section, shownHeading, list, h('label', { class: 'visually-hidden', for: 'new-subtask' }, 'Add subtask'), addInput);
+  return section;
+}
+
+function subtaskRow(task, sub, edit) {
+  const note = autoGrow(
+    h('textarea', {
+      class: 'subtask-desc',
+      rows: 1,
+      value: sub.description,
+      placeholder: 'Description',
+      'aria-label': `Description for ${sub.title}`,
+      hidden: !sub.description,
+      oninput: (e) => edit(() => (sub.description = e.target.value)),
+    }),
+  );
   return h(
-    'section',
-    { class: 'panel-subtasks', 'aria-label': 'Subtasks' },
-    // No heading until there are subtasks: "Add subtask" says it all.
-    task.subtasks.length > 0 && h('h3', null, 'Subtasks', h('span', { class: 'count' }, `${done}/${task.subtasks.length}`)),
+    'li',
+    { class: `panel-subtask${sub.done ? ' done' : ''}` },
     h(
-      'ul',
-      null,
-      task.subtasks.map((sub) => {
-        const note = autoGrow(
-          h('textarea', {
-            class: 'subtask-desc',
-            rows: 1,
-            value: sub.description,
-            placeholder: 'Description',
-            'aria-label': `Description for ${sub.title}`,
-            hidden: !sub.description,
-            oninput: (e) => edit(() => (sub.description = e.target.value)),
-          }),
-        );
-        return h(
-          'li',
-          { class: `panel-subtask${sub.done ? ' done' : ''}` },
-          h(
-            'div',
-            { class: 'panel-subtask-row' },
-            h(
-              'button',
-              {
-                type: 'button',
-                role: 'checkbox',
-                class: 'check small',
-                'aria-checked': String(sub.done),
-                'aria-label': `${sub.done ? 'Mark not done' : 'Mark done'}: ${sub.title}`,
-                onclick: () => edit(() => (sub.done = !sub.done), true),
-              },
-              icon('check', 10),
-            ),
-            h('input', { class: 'subtask-title', value: sub.title, 'aria-label': 'Subtask title', oninput: (e) => edit(() => (sub.title = e.target.value)) }),
-            h(
-              'button',
-              {
-                type: 'button',
-                class: 'icon-btn',
-                'aria-label': `Add description to ${sub.title}`,
-                onclick: () => {
-                  note.hidden = false;
-                  note.focus();
-                },
-              },
-              icon('note', 14),
-            ),
-            h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Delete subtask ${sub.title}`, onclick: () => edit(() => removeSubtask(task, sub.id), true) }, icon('x', 14)),
-          ),
-          note,
-        );
-      }),
+      'div',
+      { class: 'panel-subtask-row' },
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'checkbox',
+          class: 'check small',
+          'aria-checked': String(sub.done),
+          'aria-label': `${sub.done ? 'Mark not done' : 'Mark done'}: ${sub.title}`,
+          onclick: () => edit(() => (sub.done = !sub.done), true),
+        },
+        icon('check', 10),
+      ),
+      h('input', { class: 'subtask-title', value: sub.title, 'aria-label': 'Subtask title', oninput: (e) => edit(() => (sub.title = e.target.value)) }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'icon-btn',
+          'aria-label': `Add description to ${sub.title}`,
+          onclick: () => {
+            note.hidden = false;
+            note.focus();
+          },
+        },
+        icon('note', 14),
+      ),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Delete subtask ${sub.title}`, onclick: () => edit(() => removeSubtask(task, sub.id), true) }, icon('x', 14)),
     ),
-    h('label', { class: 'visually-hidden', for: 'new-subtask' }, 'Add subtask'),
-    addInput,
+    note,
   );
 }
 
