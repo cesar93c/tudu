@@ -79,6 +79,16 @@ damaging a file another app owns. Recovery is the user's folder backups (Time Ma
 11. Removing a chip from the body does not remove the value from the note's fields.
 12. Pin/unpin from the row or the open note; delete from the row or the open note shows "Note deleted"
     with Undo, which brings the note and its file back.
+12a. Notes get more room to write than tasks: the notes side is up to 1100 px wide (tasks stay
+    860 px) and the note drawer is up to 960 px wide (full screen on a phone). The text is compact,
+    like Apple Notes (line height 1.35). Lines typed with Enter sit together with no gap; an empty
+    line shows as an empty line; headings, lists and images keep a little space around them.
+    Checklist boxes stay 24 px apart, center to center (WCAG 2.2 target spacing). (Added 2026-12-09.)
+12b. Copying from a note (⌘C, or Copy › "as it looks") gives one line per line. The plain text has
+    no blank line between lines; an empty line stays a single blank line; lists are marked `- `,
+    `1. `, `- [ ] `; table cells are separated by tabs. The formatted version has paragraphs with
+    no margin and keeps empty lines, so email and Docs don't spread it out. Copy › Markdown is
+    unchanged: standard Markdown, a blank line between paragraphs. (Added 2026-12-09.)
 
 ### Images
 
@@ -191,6 +201,12 @@ folder backed by the browser's private file system, passes 25/25 steps covering 
 7–10, 12, 13, 16–19, 21, 27, "todos.json has no notes", reload, and keyboard focus after closing,
 pinning, deleting (⌘Z undo) and switching sides. Dark mode, board and 390 px width checked by screenshot.
 
+**Results (2026-12-09, 12a–12b):** Playwright run of the real app in Chrome. The notes side is
+1100 px at a 1440 px window; the board drawer is 960 px, and 390 px on a phone with no sideways
+scroll. Consecutive lines have no gap; lines and list items are 20 px tall, checkboxes 24 px apart. Copying a note with lines, an empty line, nested/numbered/
+check lists, a quote, a table and a line break gives the plain text described in 12b. ⌘C then ⌘V
+in the editor brings back the same paragraphs, the empty one included.
+
 **Independent review (2026-11-28):** a fresh-context code review and accessibility review were run.
 Fixed from the code review: copies of a note file (same id) deleting each other; a case-only rename
 deleting the file on macOS; new names taking files on disk or freed by a pending delete; parallel
@@ -206,7 +222,7 @@ pin buttons keep one name with aria-pressed; no aria-expanded on the textbox.
 **Still to do:** VoiceOver pass (suggestion announcements, checkboxes inside the editor, live-region
 noise from the list re-rendering while typing); Safari/Firefox (browser-storage mode); a real folder
 picked through the system dialog; zoom at 200/400 %; forced colors. A way to edit an image's
-description. The single-key shortcuts `q`, `n` and `/` predate this feature (WCAG 2.1.4 is open
+description. The single-key shortcuts `t`, `n` and `/` predate this feature (WCAG 2.1.4 is open
 for the whole app).
 
 **Known limits:** a space at the edge of inline code moves outside it on save (`` `# ` `` → `` `#` ``);

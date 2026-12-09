@@ -275,6 +275,10 @@ textarea:focus {
   max-width: 860px;
   margin-inline: auto;
 }
+/* Notes are for writing: a wider column than the task list. */
+body[data-side='notes'] .main > * {
+  max-width: 1100px;
+}
 .main:has(.board) > * {
   max-width: none;
 }
@@ -3053,7 +3057,7 @@ dialog::backdrop {
 
 /* The note drawer is wider than a task's: it's for writing. */
 .note-drawer {
-  width: min(760px, 100vw);
+  width: min(960px, 100vw);
 }
 .note-drawer .panel-fields {
   margin: 8px 0 12px;
@@ -3125,7 +3129,8 @@ dialog::backdrop {
   min-height: 320px;
   padding: 4px 0 24px;
   font-size: 15px;
-  line-height: 1.6;
+  /* Compact, like Apple Notes. */
+  line-height: 1.35;
   outline: none;
   overflow-wrap: anywhere;
 }
@@ -3147,19 +3152,24 @@ dialog::backdrop {
   fill: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .note-body > * + * {
-  margin-top: 0.6em;
+  margin-top: 0.35em;
+}
+/* Enter starts a new line, not a gap: lines sit together like in a notes app, and an empty line
+   shows as an empty line. Headings, lists and images keep their room around them. */
+.note-body > p + p {
+  margin-top: 0;
 }
 .note-body h1 {
   font-size: 22px;
-  margin-top: 1em;
+  margin-top: 0.7em;
 }
 .note-body h2 {
   font-size: 18px;
-  margin-top: 1em;
+  margin-top: 0.7em;
 }
 .note-body h3 {
   font-size: 15px;
-  margin-top: 0.8em;
+  margin-top: 0.6em;
 }
 .note-body ul,
 .note-body ol {
@@ -3183,12 +3193,19 @@ dialog::backdrop {
   align-items: flex-start;
   gap: 8px;
 }
+.note-body ul[data-type='taskList'] li + li {
+  /* Checkboxes 24px apart, center to center (WCAG 2.2 target spacing). */
+  margin-top: 4px;
+}
 .note-body ul[data-type='taskList'] li > label {
-  margin-top: 3px;
+  display: flex;
+  /* The box centered on the first line, so checklist lines are as tight as other lines. */
+  margin-top: calc((1.35em - 16px) / 2);
 }
 .note-body ul[data-type='taskList'] input[type='checkbox'] {
   width: 16px;
   height: 16px;
+  margin: 0;
   accent-color: var(--accent);
 }
 .note-body ul[data-type='taskList'] li > div {

@@ -8,7 +8,7 @@
 //   - Text is saved with as little escaping as possible: file_name, Q&A and emails stay as typed.
 //   - #word and @word are tags (Obsidian-style); "# " at the start of a line is a heading.
 
-import { Editor, Extension, InputRule, Node } from '@tiptap/core';
+import { Editor, Extension, InputRule, Node, getTextBetween, getTextSerializersFromSchema } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
@@ -17,7 +17,8 @@ import Paragraph from '@tiptap/extension-paragraph';
 import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
-import { PluginKey } from '@tiptap/pm/state';
+import { DOMSerializer } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion from '@tiptap/suggestion';
 
@@ -192,6 +193,88 @@ const BulletToCheckbox = Extension.create({
           const $from = state.doc.resolve(range.from);
           if ($from.depth < 2 || $from.node(-1).type.name !== 'listItem') return null;
           chain().deleteRange(range).toggleTaskList().updateAttributes('taskItem', { checked: match[1] === 'x' }).run();
+        },
+      }),
+    ];
+  },
+});
+
+// ---- Copying ---------------------------------------------------------------------
+// What lands in the clipboard should look like the note: one line per line. ProseMirror's
+// defaults put a blank line between every paragraph in the plain text, and give HTML paragraphs
+// that email and Docs space apart while empty lines (<p></p>) vanish.
+
+/**
+ * The plain-text version: a line per line, lists marked "- ", "1. ", "- [ ] ", table cells
+ * separated by tabs, and a blank line before a heading.
+ * @param {import('@tiptap/pm/model').Fragment} fragment
+ * @param {Record<string, any>} textSerializers
+ */
+function notePlainText(fragment, textSerializers) {
+  /** @type {string[]} */
+  const lines = [];
+  const text = (node) => getTextBetween(node, { from: 0, to: node.content.size }, { textSerializers });
+  const walk = (parent, indent) =>
+    parent.forEach((node) => {
+      const name = node.type.name;
+      if (name === 'heading' && lines.length && lines.at(-1) !== '') lines.push('');
+      if (node.isTextblock) {
+        for (const line of text(node).split('\n')) lines.push(indent + line);
+      } else if (name === 'bulletList' || name === 'orderedList' || name === 'taskList') {
+        let n = node.attrs.start ?? 1;
+        node.forEach((item) => {
+          const mark = name === 'orderedList' ? `${n++}. ` : name === 'taskList' ? `- [${item.attrs.checked ? 'x' : ' '}] ` : '- ';
+          const first = lines.length;
+          const inner = indent + ' '.repeat(mark.length);
+          walk(item, inner);
+          if (lines.length > first) lines[first] = indent + mark + lines[first].slice(inner.length);
+        });
+      } else if (name === 'table') {
+        node.forEach((row) => {
+          const cells = [];
+          row.forEach((cell) => cells.push(text(cell).replace(/\s*\n\s*/g, ' ')));
+          lines.push(indent + cells.join('\t'));
+        });
+      } else if (name === 'blockquote') {
+        walk(node, `${indent}> `);
+      } else if (name === 'horizontalRule') {
+        lines.push(`${indent}---`);
+      } else if (name === 'image') {
+        if (node.attrs.alt) lines.push(indent + node.attrs.alt);
+      } else if (name === 'rawBlock') {
+        for (const line of String(node.attrs.text ?? '').split('\n')) lines.push(indent + line);
+      } else {
+        walk(node, indent);
+      }
+    });
+  walk(fragment, '');
+  return lines.join('\n');
+}
+
+/** The HTML version: paragraphs without the gap email and Docs add, and empty lines kept. */
+function clipboardSerializer(schema) {
+  const base = DOMSerializer.fromSchema(schema);
+  const style = 'margin:0';
+  return new DOMSerializer(
+    {
+      ...base.nodes,
+      paragraph: (node) => (node.content.size ? ['p', { style }, 0] : ['p', { style }, ['br']]),
+    },
+    base.marks,
+  );
+}
+
+const NoteClipboard = Extension.create({
+  name: 'noteClipboard',
+  addProseMirrorPlugins() {
+    const { schema } = this.editor;
+    const textSerializers = getTextSerializersFromSchema(schema);
+    return [
+      new Plugin({
+        key: new PluginKey('noteClipboard'),
+        props: {
+          clipboardSerializer: clipboardSerializer(schema),
+          clipboardTextSerializer: (slice) => notePlainText(slice.content, textSerializers),
         },
       }),
     ];
@@ -416,6 +499,8 @@ export function createNoteEditor(options) {
 
   editor = new Editor({
     element: options.element,
+    // NoteClipboard writes the plain text instead.
+    enableCoreExtensions: { clipboardTextSerializer: false },
     extensions: [
       // All six heading levels, so Obsidian's #### stay headings.
       StarterKit.configure({ link: false, paragraph: false, document: false }),
@@ -433,6 +518,7 @@ export function createNoteEditor(options) {
       RawInline,
       RawBlock,
       BulletToCheckbox,
+      NoteClipboard,
       tagSuggestions,
       linkShortcut,
       escape,
