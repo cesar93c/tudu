@@ -85,7 +85,7 @@ export function runView(data, today, { name }) {
   const view = all.find((v) => normalize(v.name) === wanted);
   if (!view) throw new UserError(`There is no view “${name}”. Views: ${all.map((v) => `${v.name} (${v.side})`).join(', ')}.`);
   const notes = view.side === 'notes';
-  const groups = buildGroups(data, view.config, today, notes ? { items: data.notes, sort: sortNotes } : {});
+  const groups = buildGroups(data, view.config, today, notes ? { items: data.notes, sort: (items) => sortNotes(items, view.config.sortBy) } : {});
   return {
     view: view.name,
     side: view.side,

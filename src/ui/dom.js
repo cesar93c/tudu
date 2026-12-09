@@ -87,6 +87,7 @@ const ICONS = {
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   board: 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
   group: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',
+  sort: 'M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4',
   folder: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
   check: 'M5 12l5 5 9-10',
   sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',

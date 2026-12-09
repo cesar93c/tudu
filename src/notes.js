@@ -174,9 +174,13 @@ export function defaultNoteTitle(date) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-/** Pinned first, then the most recently edited. @param {Note[]} notes */
-export function sortNotes(notes) {
-  return [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
+/**
+ * Pinned first, then newest first: most recently edited, or most recently created.
+ * @param {Note[]} notes @param {'updated' | 'created'} [by]
+ */
+export function sortNotes(notes, by = 'updated') {
+  const key = by === 'created' ? 'created' : 'updated';
+  return [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a[key] < b[key] ? 1 : a[key] > b[key] ? -1 : 0));
 }
 
 /**

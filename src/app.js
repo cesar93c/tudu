@@ -16,7 +16,7 @@ import { openTaskPanel, refreshTaskPanel } from './ui/task-panel.js';
 import { renderTasks } from './ui/task-list.js';
 import { createNote, renderNotes } from './ui/note-list.js';
 import { closeNote, flushNotePanel, isNoteEditing, keepNoteFocus, openNote, openNoteId, refreshNote } from './ui/note-panel.js';
-import { installTooltips, renderFilters, renderGroupControl, renderLayoutSwitch, renderViewActions } from './ui/toolbar.js';
+import { installTooltips, renderFilters, renderGroupControl, renderLayoutSwitch, renderSortControl, renderViewActions } from './ui/toolbar.js';
 
 const UI_KEY = 'simple-todo:ui';
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -70,6 +70,8 @@ const ctx = {
   setConfig(patch) {
     // A note open in the list moves to the drawer (and back) with the layout: fold it instead.
     if (patch.layout && patch.layout !== ui.config.layout) closeNote(ctx, { restoreFocus: false });
+    // An open note keeps the list's order frozen; a new sort should show at once, so fold it too.
+    if (patch.sortBy && patch.sortBy !== (ui.config.sortBy ?? 'updated')) closeNote(ctx, { restoreFocus: false });
     Object.assign(ui.config, patch);
     saveUi();
     render();
@@ -171,6 +173,9 @@ function focusMark() {
   const row = /** @type {HTMLElement | null} */ (el.closest('[data-id]'));
   if (el.closest('#view-title')) return '#view-title .view-picker';
   if (el.closest('#side-switch')) return '#side-switch [aria-selected="true"]';
+  // A menu button (Sort, Group…) is drawn anew after you pick from its menu: focus the new one.
+  const menuButton = /** @type {HTMLElement | null} */ (el.closest('[data-popover]'));
+  if (menuButton) return `[data-popover="${CSS.escape(menuButton.dataset.popover ?? '')}"]`;
   for (const cls of ['note-pin', 'note-title', 'task-title']) {
     if (!el.classList.contains(cls)) continue;
     if (row && el.closest('#tasks')) return `#tasks [data-id="${CSS.escape(row.dataset.id ?? '')}"] .${cls}`;
@@ -200,6 +205,7 @@ function render() {
   renderViewActions($('view-actions'), ctx);
   renderLayoutSwitch($('layout-switch'), ctx);
   renderFilters($('filters'), ctx);
+  renderSortControl($('sort-control'), ctx);
   renderGroupControl($('group-control'), ctx);
   renderBanner($('banner'), ctx);
   if (notes) {
@@ -210,7 +216,10 @@ function render() {
     refreshNote(ctx); // its header and fields (skipped while typing)
     restore?.();
   } else renderTasks($('tasks'), ctx);
-  if (mark && document.activeElement === document.body) /** @type {HTMLElement | null} */ (document.querySelector(mark))?.focus();
+  if (mark && document.activeElement === document.body) {
+    // The first match that's on screen (a control can exist twice, e.g. for phone and desktop).
+    /** @type {HTMLElement[]} */ ([...document.querySelectorAll(mark)]).find((m) => m.getClientRects().length)?.focus();
+  }
 }
 
 let toastTimer = 0;

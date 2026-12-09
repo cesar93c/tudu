@@ -150,7 +150,7 @@ test('attachment names are slugs that never overwrite', () => {
   assert.deepEqual(attachmentsIn('a ![](attachments/x-1.png) b ![alt](attachments/y%20z.jpg) ![](https://e.com/a.png)'), ['x-1.png', 'y z.jpg']);
 });
 
-test('sortNotes puts pinned first, then most recently edited; excerpt skips the title and Markdown', () => {
+test('sortNotes puts pinned first, then most recently edited or created; excerpt skips the title and Markdown', () => {
   const data = createDefaultData();
   const a = addNote(data, { title: 'A' });
   const b = addNote(data, { title: 'B' });
@@ -160,6 +160,14 @@ test('sortNotes puts pinned first, then most recently edited; excerpt skips the 
   c.updated = '2026-11-02';
   c.pinned = true;
   assert.deepEqual(sortNotes(data.notes).map((n) => n.title), ['C', 'B', 'A']);
+  a.created = '2026-10-03';
+  b.created = '2026-10-01';
+  c.created = '2026-10-02';
+  assert.deepEqual(sortNotes(data.notes, 'created').map((n) => n.title), ['C', 'A', 'B'], 'pinned still first, then newest created');
+  c.pinned = false;
+  assert.deepEqual(sortNotes(data.notes, 'created').map((n) => n.title), ['A', 'C', 'B']);
+  assert.deepEqual(sortNotes(data.notes, 'updated').map((n) => n.title), ['B', 'C', 'A']);
+  c.pinned = true;
   b.body = '# B\n\n- [ ] **Call** [Ana](https://x.com) about file\\_name';
   assert.equal(excerpt(b), 'Call Ana about file_name');
 });

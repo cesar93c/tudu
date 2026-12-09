@@ -1,4 +1,5 @@
-// Renders notes as a list or a board (no drag: notes are ordered pinned first, then by last edit).
+// Renders notes as a list or a board (no drag: notes are ordered pinned first, then by last edit
+// or by creation date, as the view says).
 // In the list, the open note is shown expanded in its row (see note-panel.js).
 
 import { valuesOf } from '../model.js';
@@ -19,7 +20,7 @@ export function renderNotes(el, ctx) {
   const frozen = frozenOrder();
   const sort = frozen
     ? (/** @type {any[]} */ notes) => [...notes].sort((a, b) => frozen.indexOf(a.id) - frozen.indexOf(b.id))
-    : sortNotes;
+    : (/** @type {any[]} */ notes) => sortNotes(notes, config.sortBy);
   const groups = buildGroups(store.data, config, today, { keepEmpty: board, items: store.data.notes, sort });
   // The open note stays visible even if it no longer matches the search or filters.
   const open = inlineNote();
@@ -112,6 +113,8 @@ function renderNote(note, ctx, groupKey) {
   const title = note.title || 'Untitled';
   const text = excerpt(note);
   const groupBy = ctx.ui.config.groupBy;
+  // The row shows the date the list is sorted by, so the order explains itself.
+  const byCreated = ctx.ui.config.sortBy === 'created';
 
   const tags = noteFields(data)
     .filter((field) => note.values[field.id])
@@ -134,7 +137,7 @@ function renderNote(note, ctx, groupKey) {
         { class: 'note-main' },
         h('button', { type: 'button', class: 'task-title note-title', onclick: () => ctx.openNote(note.id) }, title),
         text && h('p', { class: 'note-excerpt' }, linkText(text)),
-        h('div', { class: 'task-meta' }, tags, h('span', { class: 'meta-item note-edited' }, `Edited ${formatEdited(note.updated, today)}`)),
+        h('div', { class: 'task-meta' }, tags, h('span', { class: 'meta-item note-edited' }, byCreated ? `Created ${formatEdited(note.created, today)}` : `Edited ${formatEdited(note.updated, today)}`)),
       ),
       h(
         'button',

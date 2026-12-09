@@ -1,5 +1,5 @@
 // The view header, one line:
-//   Title · unsaved-changes actions ........ Search · Filters · Group by · List | Board
+//   Title · unsaved-changes actions ........ Search · Filters · Sort (notes) · Group by · List | Board
 // All filters live in one "Filters" menu, so the bar stays short however many fields there are.
 // The controls are icons; each names itself with a data-tip tooltip (see installTooltips).
 
@@ -92,39 +92,77 @@ export function renderGroupControl(el, ctx) {
         ...menuButtonAttrs('group'),
         'aria-label': `Group by: ${current?.name ?? 'None'}`,
         'data-tip': current ? `Grouped by ${current.name}` : 'Group',
-        onclick: (event) =>
-          openPopover(event.currentTarget, 'group', [
-            h('p', { class: 'popover-title' }, 'Group by'),
-            h(
-              'ul',
-              { class: 'menu', role: 'menu' },
-              options.map((o) =>
-                h(
-                  'li',
-                  { role: 'none' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      role: 'menuitemradio',
-                      'aria-checked': String(o.value === ui.config.groupBy),
-                      onclick: () => {
-                        closePopover();
-                        ctx.setConfig({ groupBy: o.value });
-                      },
-                    },
-                    h('span', { class: 'menu-check' }, o.value === ui.config.groupBy ? icon('check', 14) : null),
-                    o.label,
-                  ),
-                ),
-              ),
-            ),
-          ]),
+        onclick: (event) => openRadioMenu(event.currentTarget, 'group', 'Group by', options, ui.config.groupBy, (groupBy) => ctx.setConfig({ groupBy })),
       },
       icon('group', 16),
       icon('chevron', 14),
     ),
   );
+}
+
+const NOTE_SORTS = [
+  { value: 'updated', label: 'Last edited' },
+  { value: 'created', label: 'Date created' },
+];
+
+/** "Sort" chip with a menu, on the Notes side only (tasks keep their manual order). @param {HTMLElement} el */
+export function renderSortControl(el, ctx) {
+  const { ui } = ctx;
+  el.hidden = ui.side !== 'notes';
+  if (el.hidden) return el.replaceChildren();
+  const value = ui.config.sortBy === 'created' ? 'created' : 'updated';
+  const label = NOTE_SORTS.find((o) => o.value === value)?.label;
+
+  fill(el,
+    h(
+      'button',
+      {
+        type: 'button',
+        class: `quiet-btn${value === 'created' ? ' active' : ''}`,
+        ...menuButtonAttrs('sort'),
+        'aria-label': `Sort by: ${label}`,
+        'data-tip': `Sorted by ${label?.toLowerCase()}`,
+        onclick: (event) => openRadioMenu(event.currentTarget, 'sort', 'Sort by', NOTE_SORTS, value, (sortBy) => ctx.setConfig({ sortBy })),
+      },
+      icon('sort', 16),
+      icon('chevron', 14),
+    ),
+  );
+}
+
+/**
+ * A popover with one-choice menu items (Group by, Sort by).
+ * @param {HTMLElement} anchor @param {string} id @param {string} title
+ * @param {{ value: string, label: string }[]} options @param {string} current @param {(value: string) => void} pick
+ */
+function openRadioMenu(anchor, id, title, options, current, pick) {
+  openPopover(anchor, id, [
+    h('p', { class: 'popover-title' }, title),
+    h(
+      'ul',
+      { class: 'menu', role: 'menu' },
+      options.map((o) =>
+        h(
+          'li',
+          { role: 'none' },
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'menuitemradio',
+              'aria-checked': String(o.value === current),
+              onclick: () => {
+                closePopover();
+                pick(o.value);
+              },
+            },
+            h('span', { class: 'menu-check' }, o.value === current ? icon('check', 14) : null),
+            o.label,
+          ),
+        ),
+      ),
+    ),
+  ]);
 }
 
 // ---- Popovers ---------------------------------------------------------------

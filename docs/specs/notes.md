@@ -36,6 +36,8 @@ damaging a file another app owns. Recovery is the user's folder backups (Time Ma
    appears under My views on the notes side.
 3. Notes are listed pinned first, then most recently edited first. Each row shows the title, the
    first line of text, its field values as the same chips tasks use, and when it was edited.
+   Sort (Notes side only) can switch to newest created first; the row then shows when it was
+   created. A saved view keeps its sort.
 4. Search matches note titles, body text and field values. Filters and Group by work as on tasks,
    with exactly the same fields, Deadline included.
 5. Board layout shows notes as cards in columns by the grouped field; the "+ Add note" box at the

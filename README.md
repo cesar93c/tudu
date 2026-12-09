@@ -12,7 +12,7 @@ A simple, friendly to-do app that runs in your browser and saves your tasks and 
 - **All tasks** plus your own saved views, picked from the title (“All tasks ▾”). When you change filters, grouping or layout, “Unsaved changes” appears next to the title with Save / Reset
 - Completed tasks disappear (with Undo). Turn on **Show completed tasks** in the Filters menu to see them
 - **Celebrations:** completing a task plays a short random animation with the dog from the logo (it wags, tilts its head, jumps, runs across, or throws bones) and a short bark. Turn the animation or the sound off on its own in Settings › Celebrations ([spec](docs/specs/celebrations.md))
-- **Notes** next to tasks (Tasks | Notes switch in the top bar), with the same fields and tags, formatting, pasted screenshots, and checklist items you can turn into tasks. Each note is a Markdown file other apps can open ([details](#notes))
+- **Notes** next to tasks (Tasks | Notes switch in the top bar), with the same fields and tags, sorting by last edit or creation date, formatting, pasted screenshots, and checklist items you can turn into tasks. Each note is a Markdown file other apps can open ([details](#notes))
 - Light and dark mode (follows the system; change it in Settings), keyboard shortcuts, works offline, installable as an app
 - **On a phone:** swipe a task right to complete it or left to delete it (both with Undo), press and hold to drag it, a **+** button to add from anywhere in the list, and menus that open as sheets from the bottom. On iPhone, add TuDú to the Home Screen so Safari keeps your data ([spec](docs/specs/mobile.md))
 
@@ -63,7 +63,7 @@ While you type a shortcut, a list of suggestions appears (your existing projects
 
 Pasting several lines (from Notes, Notion, Slack, a list…) asks whether to create one task per line; bullets, numbers and `[ ]` checkboxes are removed, and each line keeps its shortcuts.
 
-Keyboard: `t` add a task (`n` on the Notes side) · `/` search · `Esc` close · `⌘Z` undo the last delete or completion.
+Keyboard: `t` add a task (`n` on the Notes side) · `/` search · `↑↓` move in menus · `Esc` close · `⌘Z` undo the last delete or completion.
 
 ### Search
 
@@ -80,7 +80,8 @@ Switch to **Notes** in the top bar. Each side keeps its own views, filters and l
 - In the text, `#word` and `@name` (after a space) show your projects and owners; pick one to insert a colored tag and add it to the note's fields. `# ` with a space is still a heading, and `#12`, `C#` or emails are left alone. Esc keeps what you typed as plain text.
 - Paste or drop a screenshot, or use the image button.
 - **Make task** turns the checklist items in the selection (or the line the cursor is on) into tasks, with the note's project and other values.
-- Notes are listed pinned first, then most recently edited. They have exactly the same fields as tasks, Deadline included.
+- Notes are listed pinned first, then most recently edited. **Sort** (next to Group) switches to newest created first; each row then shows when it was created instead of edited. Saved views keep their sort, and `run_view` in the connector uses it.
+- Notes have exactly the same fields as tasks, Deadline included.
 
 ## Using TuDú from an AI assistant (MCP server)
 

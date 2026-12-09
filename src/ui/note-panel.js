@@ -83,7 +83,7 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
   if (!note) return;
 
   const root = mode === 'drawer' ? dialog() : h('div', { class: 'note-open', role: 'region' });
-  open = { noteId, mode, root, parts: buildParts(root), api: null, order: sortNotes(ctx.store.data.notes).map((n) => n.id) };
+  open = { noteId, mode, root, parts: buildParts(root), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
   mountEditor(open, note, ctx, focusBody);
 
   if (mode === 'drawer') {

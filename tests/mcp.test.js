@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addComment, addSubtask, addTask, createDefaultData, ensureOption, setDone } from '../src/model.js';
+import { addComment, addSubtask, addTask, addView, createDefaultData, defaultViewConfig, ensureOption, setDone } from '../src/model.js';
+import { addNote } from '../src/notes.js';
 import { createServer, folderFrom } from '../mcp/server.js';
 import { checklistItems } from '../mcp/changes.js';
-import { sectionsOf } from '../mcp/read.js';
+import { runView, sectionsOf } from '../mcp/read.js';
 import { commit } from '../mcp/folder.js';
 
 const today = '2026-12-05';
@@ -146,6 +147,18 @@ test('list_fields and run_view', async () => {
   assert.ok(unknown.isError);
   assert.match(unknown.text, /All tasks \(tasks\)/);
   rmSync(root, { recursive: true });
+});
+
+test('run_view orders notes the way the view says', () => {
+  const data = createDefaultData();
+  const old = addNote(data, { title: 'Old, edited today' });
+  const fresh = addNote(data, { title: 'New, not edited' });
+  Object.assign(old, { created: '2026-01-01T00:00:00.000Z', updated: '2026-12-01T00:00:00.000Z' });
+  Object.assign(fresh, { created: '2026-11-01T00:00:00.000Z', updated: '2026-11-01T00:00:00.000Z' });
+  addView(data, 'Newest', { ...defaultViewConfig(), sortBy: 'created' }, 'notes');
+  const titles = (name) => runView(data, '2026-12-09', { name }).groups[0].items.map((n) => n.title);
+  assert.deepEqual(titles('All notes'), ['Old, edited today', 'New, not edited']);
+  assert.deepEqual(titles('Newest'), ['New, not edited', 'Old, edited today']);
 });
 
 test('search_notes never returns note text: totals, facets, snippets, tokens', async () => {

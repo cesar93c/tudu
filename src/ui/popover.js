@@ -1,4 +1,4 @@
-// The one shared popover (#popover) used for menus: filters, Group by, Save view, shortcut icons.
+// The one shared popover (#popover) used for menus: filters, Sort, Group by, Save view, shortcut icons.
 // Each button that opens it has a key, so clicking the same button again closes it (a toggle),
 // and its aria-expanded stays right even when the UI re-renders.
 
@@ -55,6 +55,19 @@ export function openPopover(anchor, key, children, align = 'left') {
       setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }), 500);
       el.hidePopover();
     }, true);
+    // Menus move with the arrow keys too (Tab still works): ↑↓ wrap around, Home/End jump to the ends.
+    el.addEventListener('keydown', (event) => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      const current = /** @type {HTMLElement} */ (event.target).closest?.('[role^="menuitem"]');
+      if (!current) return; // a text box or checkbox in the popover keeps its own keys
+      const items = /** @type {HTMLElement[]} */ ([...el.querySelectorAll('[role^="menuitem"]')]).filter(
+        (item) => !(/** @type {HTMLButtonElement} */ (item).disabled) && item.getClientRects().length,
+      );
+      const at = items.indexOf(/** @type {HTMLElement} */ (current));
+      const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+      event.preventDefault();
+      items[(next + items.length) % items.length]?.focus();
+    });
     // After it has closed (toggle fires asynchronously), return it to <body>.
     el.addEventListener('toggle', (event) => {
       if (/** @type {ToggleEvent} */ (event).newState === 'closed') park(el);

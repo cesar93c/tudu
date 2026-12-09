@@ -43,8 +43,10 @@ export const PALETTE = ['#4073ff', '#299438', '#884dff', '#14aaf5', '#eb96eb', '
  *   (`comments` are dated updates, oldest first.)
  *   (A pick-list field with `multiple` stores an array of option ids; every other field stores a string.)
  * @typedef {{ layout: 'list' | 'board', groupBy: string, showCompleted: boolean,
- *   filters: Record<string, string[]>, exclude: string[], search: string }} ViewConfig
+ *   filters: Record<string, string[]>, exclude: string[], search: string, sortBy?: NoteSort }} ViewConfig
  *   (`exclude` lists the field ids whose filter hides matching tasks instead of keeping them.)
+ *   (`sortBy` only orders notes; tasks keep their manual order. Stored only when not the default.)
+ * @typedef {'updated' | 'created'} NoteSort
  * @typedef {{ id: string, name: string, config: ViewConfig, kind?: 'notes' }} SavedView
  *   (`kind: 'notes'` for a view on the Notes side; task views have no kind.)
  * @typedef {{ version: number, updatedAt: string, fields: Field[], tasks: Task[], views: SavedView[],
@@ -164,7 +166,7 @@ export function normalizeData(raw) {
 }
 
 /**
- * Fills in a view configuration and drops settings that no longer exist (like the old sortBy).
+ * Fills in a view configuration and drops settings that no longer exist (like the tasks' old sortBy).
  * @param {unknown} raw
  * @returns {ViewConfig}
  */
@@ -178,6 +180,9 @@ export function normalizeViewConfig(raw) {
     filters: input.filters && typeof input.filters === 'object' ? input.filters : {},
     exclude: Array.isArray(input.exclude) ? input.exclude.filter((id) => typeof id === 'string') : [],
     search: str(input.search),
+    // Notes sort by last edit unless the view says otherwise. Older values (the tasks' removed
+    // sortBy: 'manual', 'deadline'…) fall back to the default.
+    ...(input.sortBy === 'created' ? { sortBy: /** @type {const} */ ('created') } : {}),
   };
 }
 
@@ -467,7 +472,7 @@ export function sameViewConfig(a, b) {
       .filter(([, values]) => values?.length)
       .map(([fieldId, values]) => [fieldId, [...values].sort(), Boolean(c.exclude?.includes(fieldId))])
       .sort(([x], [y]) => (x < y ? -1 : 1));
-    return JSON.stringify([c.layout, c.groupBy, filters]);
+    return JSON.stringify([c.layout, c.groupBy, filters, c.sortBy === 'created' ? 'created' : 'updated']);
   };
   return key(a) === key(b);
 }
