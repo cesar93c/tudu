@@ -347,7 +347,7 @@ function renderAboutPane(panel) {
         'p',
         { class: 'muted small' },
         'Keyboard: ',
-        h('kbd', null, 'q'), ' add a task (', h('kbd', null, 'n'), ' a note) · ',
+        h('kbd', null, 't'), ' add a task (', h('kbd', null, 'n'), ' a note) · ',
         h('kbd', null, '/'), ' search · ',
         h('kbd', null, 'Esc'), ' close · ',
         h('kbd', null, '⌘Z'), ' undo',

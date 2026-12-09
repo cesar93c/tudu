@@ -43,7 +43,7 @@ Every item below must still work after the change (acceptance criteria).
 | Search, `/` focuses, Esc clears | Top bar, same shortcuts |
 | Filters, Group by, List/Board, Save / Save as new / Save view / Reset | Same, next to the title |
 | Quick add: input, Add button, shortcut hint, notes hint | Input; Add button appears once there's text; hints show while the input has focus |
-| Suggestions, multi-line paste, `q` / `n` | Unchanged |
+| Suggestions, multi-line paste, `t` / `n` | Unchanged |
 | Task row: drag handle, keyboard move, checkbox (importance color), title, description first line (links, click opens), fields, subtasks count toggle, delete, shortcut toggles | Same, on one line |
 | Subtasks under the task, group headers (collapse, count), "+ Add task" per group, board | Unchanged |
 | Panel: Complete / Mark not done | Round checkbox before the title |

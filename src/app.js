@@ -189,7 +189,7 @@ function render() {
   const input = /** @type {HTMLInputElement} */ ($('quick-add-input'));
   input.placeholder = notes ? 'New note' : 'Add a task';
   input.setAttribute('aria-describedby', notes ? 'quick-add-hint-notes' : 'quick-add-hint');
-  $('quick-add-key').textContent = notes ? 'n' : 'q';
+  $('quick-add-key').textContent = notes ? 'n' : 't';
   $('quick-add-label').textContent = notes ? 'Add a note' : 'Add a task';
   $('fab').setAttribute('aria-label', notes ? 'New note' : 'Add a task');
   $('quick-add-hint').hidden = notes;
@@ -309,8 +309,8 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
-  // q is always a task and n always a note, switching sides when needed.
-  if (key === 'q') {
+  // t is always a task and n always a note, switching sides when needed.
+  if (key === 't') {
     event.preventDefault();
     ctx.setSide('tasks');
     $('quick-add-input').focus();

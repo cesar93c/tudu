@@ -14,7 +14,7 @@ which includes tablets and phones held sideways, whatever their width.
 
 - **Task and note panels** fill the whole screen on a phone (no strip of the list beside them).
 - **Touch, any width:** the row controls that a mouse reveals on hover (delete, drag handle,
-  shortcut toggles, note pin and delete) are always visible, and the `/`, `q` and `n` key hints
+  shortcut toggles, note pin and delete) are always visible, and the `/`, `t` and `n` key hints
   are hidden. Text that mentions keys says "tap" instead.
 - **Touch targets** are at least 24×24px (WCAG 2.2 AA) and about 36–44px where there's room:
   checkboxes, the Tasks/Notes tabs, header controls, Save view / Reset and icon buttons.
@@ -58,7 +58,7 @@ which includes tablets and phones held sideways, whatever their width.
 ## Acceptance criteria
 
 1. At 390×844 with touch, opening a task: the panel's left edge is at x = 0.
-2. At 844×390 with touch: delete, drag handle and shortcuts are visible on rows; no `/` or `q`.
+2. At 844×390 with touch: delete, drag handle and shortcuts are visible on rows; no `/` or `t`.
 3. At 390px with touch: checkbox, switch and header controls measure at least 24×24.
 4. At 320px: the settings button is on the same line as search, and the tabs on the next one.
 5. At 390px, scrolling the list past the quick-add box shows the + button; tapping it focuses the

@@ -63,7 +63,7 @@ While you type a shortcut, a list of suggestions appears (your existing projects
 
 Pasting several lines (from Notes, Notion, Slack, a list…) asks whether to create one task per line; bullets, numbers and `[ ]` checkboxes are removed, and each line keeps its shortcuts.
 
-Keyboard: `q` add a task (`n` on the Notes side) · `/` search · `Esc` close · `⌘Z` undo the last delete or completion.
+Keyboard: `t` add a task (`n` on the Notes side) · `/` search · `Esc` close · `⌘Z` undo the last delete or completion.
 
 ### Search
 
