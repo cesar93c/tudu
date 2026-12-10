@@ -75,6 +75,7 @@ Switch to **Notes** in the top bar. Each side keeps its own views, filters and l
 
 - Click **New note…** (or press `n`) and start writing: the note opens right in the list, titled with the date and time until you rename it. Or type a title with shortcuts (`Kickoff #ClientX @Ana`) and press Enter. A new note left empty is discarded.
 - Click a note to expand it in place; Esc, the ⌃ button or clicking its title at the top folds it. On the Board layout notes open in a panel on the right.
+- Drag the bar under the text down to give a note more room to write (or up for less); the page scrolls along. This browser remembers each note's height; double-click the bar to go back to the default. Keyboard: focus the bar, then ↑/↓ or Page Up/Down, Home to reset.
 - The title is the first line of the text. Fields are tucked away under **Edit fields** (the note's values show as chips above the text).
 - Format with the toolbar, or type as you would in Notion: `# ` heading, `- ` bullet, `1. ` numbered, `[] ` or `- [ ] ` checkbox, `> ` quote, `**bold**`, `*italic*`, ⌘B, ⌘I, ⌘K for a link (⌘-click opens it).
 - In the text, `#word` and `@name` (after a space) show your projects and owners; pick one to insert a colored tag and add it to the note's fields. `# ` with a space is still a heading, and `#12`, `C#` or emails are left alone. Esc keeps what you typed as plain text.

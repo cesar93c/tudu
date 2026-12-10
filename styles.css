@@ -312,7 +312,9 @@ body[data-side='notes'] .main > * {
   min-width: 0;
 }
 /* Tooltips hang from the right edge: these buttons sit at the window's edge. */
-.appbar-actions [data-tip]::after {
+.appbar-actions [data-tip]::after,
+.panel-header-actions [data-tip]::after,
+.note-row > .icon-btn[data-tip]::after {
   left: auto;
   right: 0;
   transform: none;
@@ -3126,7 +3128,7 @@ dialog::backdrop {
   min-height: 240px;
 }
 .note-body {
-  min-height: 320px;
+  min-height: var(--note-text-h, 320px);
   padding: 4px 0 24px;
   font-size: 15px;
   /* Compact, like Apple Notes. */
@@ -3310,7 +3312,7 @@ dialog::backdrop {
 .note-markdown {
   display: block;
   width: 100%;
-  min-height: 320px;
+  min-height: var(--note-text-h, 320px);
   font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .note-loading {
@@ -3377,8 +3379,41 @@ dialog::backdrop {
 .note-open .note-toolbar {
   top: calc(var(--top-h, 0px) + 4px);
 }
-.note-open .note-body {
-  min-height: 220px;
+.note-open .note-body,
+.note-open .note-markdown {
+  min-height: var(--note-text-h, 220px);
+}
+/* The bar under the text: drag it down for more room to write (src/ui/note-panel.js). */
+.note-resize {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  margin: 2px 0 -6px;
+  border-radius: 6px;
+  cursor: ns-resize;
+  touch-action: none; /* a touch drag resizes instead of scrolling */
+  user-select: none;
+}
+.note-resize-grip {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  transition: background-color 0.15s, width 0.15s;
+}
+.note-resize:hover .note-resize-grip,
+.note-resize:focus-visible .note-resize-grip,
+.note-resize.dragging .note-resize-grip {
+  width: 64px;
+  background: var(--text);
+}
+.note-resize:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+body:has(.note-resize.dragging) {
+  cursor: ns-resize;
 }
 .note-open .panel-foot {
   margin-top: 8px;

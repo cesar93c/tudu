@@ -83,7 +83,7 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
   if (!note) return;
 
   const root = mode === 'drawer' ? dialog() : h('div', { class: 'note-open', role: 'region' });
-  open = { noteId, mode, root, parts: buildParts(root), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
+  open = { noteId, mode, root, parts: buildParts(root, noteId), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
   mountEditor(open, note, ctx, focusBody);
 
   if (mode === 'drawer') {
@@ -186,7 +186,8 @@ function focusOpenNote(focusBody) {
 }
 
 /** The fixed sections of an open note. Refreshes rebuild head, fields and foot, never the editor. */
-function buildParts(root) {
+/** @param {HTMLElement} root @param {string} noteId */
+function buildParts(root, noteId) {
   const parts = {
     title: h('h2', { class: 'visually-hidden', id: root.id === 'note-dialog' ? 'note-dialog-title' : null }),
     head: h('div', { class: 'note-head' }),
@@ -194,8 +195,137 @@ function buildParts(root) {
     body: h('section', { class: 'note-editor', 'aria-label': 'Note text' }),
     foot: h('p', { class: 'muted small panel-foot' }),
   };
-  fill(root, parts.title, parts.head, parts.fields, parts.body, parts.foot);
+  applyTextHeight(root, textHeight(noteId));
+  fill(root, parts.title, parts.head, parts.fields, parts.body, resizeHandle(root, noteId), parts.foot);
   return parts;
+}
+
+/*
+ * The writing area's height. The text grows by itself as it gets longer; the handle under it
+ * makes the empty room taller (or shorter) without pressing Enter many times. This browser
+ * remembers each note's height (not the note file: it's a view setting, and other apps share
+ * the file). Double-click the handle (or press Home) to go back to the default.
+ */
+const HEIGHTS_KEY = 'simple-todo:note-text-heights';
+const MAX_REMEMBERED = 300;
+const MIN_HEIGHT = 120;
+const MAX_HEIGHT = 6000;
+const clampHeight = (px) => Math.round(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, px)));
+/** @returns {Record<string, number>} */
+const readHeights = () => {
+  try {
+    const all = JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? '{}');
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+};
+/** @param {string} noteId @returns {number | null} null: the default height */
+const textHeight = (noteId) => {
+  const px = Number(readHeights()[noteId]);
+  return Number.isFinite(px) && px > 0 ? clampHeight(px) : null;
+};
+/** @param {string} noteId @param {number | null} px */
+const saveTextHeight = (noteId, px) => {
+  const all = readHeights();
+  delete all[noteId]; // re-added last: the oldest are dropped first when there are too many
+  if (px != null) all[noteId] = px;
+  const ids = Object.keys(all);
+  for (const id of ids.slice(0, Math.max(0, ids.length - MAX_REMEMBERED))) delete all[id];
+  try {
+    localStorage.setItem(HEIGHTS_KEY, JSON.stringify(all));
+  } catch {
+    // storage blocked: the height lasts while the note is open
+  }
+};
+/** @param {HTMLElement} root @param {number | null} px */
+function applyTextHeight(root, px) {
+  if (px == null) root.style.removeProperty('--note-text-h');
+  else root.style.setProperty('--note-text-h', `${px}px`);
+}
+
+/**
+ * The bar under the text: drag it down to make the note taller. While dragging near the bottom
+ * of the window the page scrolls along, so the note can grow past the screen in one drag.
+ * Keyboard: ↑/↓ (Page Up/Down for bigger steps), Home goes back to the default height.
+ * @param {HTMLElement} root @param {string} noteId
+ */
+function resizeHandle(root, noteId) {
+  const text = () => /** @type {HTMLElement | null} */ (root.querySelector('.note-body, .note-markdown'));
+  const current = () => text()?.offsetHeight ?? textHeight(noteId) ?? MIN_HEIGHT;
+  const label = () => handle.setAttribute('aria-valuenow', String(current()));
+  const set = (/** @type {number | null} */ px, save = true) => {
+    applyTextHeight(root, px);
+    if (save) saveTextHeight(noteId, px);
+    label();
+  };
+
+  /** @type {{ id: number, offset: number, start: number, y: number, moved: boolean, frame: number } | null} */
+  let drag = null;
+  const follow = () => {
+    if (!drag) return;
+    drag.moved ||= Math.abs(drag.y - drag.start) > 3; // a click (or double-click) isn't a drag
+    const el = text();
+    if (el && drag.moved) set(clampHeight(drag.y - el.getBoundingClientRect().top - drag.offset), false);
+    // Near the bottom edge of the window (or the drawer), scroll so the note keeps growing.
+    const scroller = scrollParent(handle);
+    const bottom = scroller === document.scrollingElement ? window.innerHeight : scroller.getBoundingClientRect().bottom;
+    const near = drag.y - (bottom - 48);
+    if (near > 0 && drag.moved) scroller.scrollTop += Math.min(24, Math.ceil(near / 2));
+    drag.frame = requestAnimationFrame(follow);
+  };
+  const stop = () => {
+    if (!drag) return;
+    cancelAnimationFrame(drag.frame);
+    if (drag.moved) saveTextHeight(noteId, clampHeight(current()));
+    drag = null;
+    handle.classList.remove('dragging');
+  };
+
+  const handle = h('div', {
+    class: 'note-resize',
+    role: 'separator',
+    tabindex: '0',
+    'aria-orientation': 'horizontal',
+    'aria-label': 'Note height',
+    'aria-valuemin': String(MIN_HEIGHT),
+    'aria-valuemax': String(MAX_HEIGHT),
+    'data-tip': 'Drag to resize · double-click to reset',
+    onpointerdown: (/** @type {PointerEvent} */ event) => {
+      const el = text();
+      if (event.button !== 0 || !el) return;
+      event.preventDefault(); // no text selection, and the editor keeps its cursor
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add('dragging');
+      drag = { id: event.pointerId, offset: event.clientY - el.getBoundingClientRect().bottom, start: event.clientY, y: event.clientY, moved: false, frame: 0 };
+      drag.frame = requestAnimationFrame(follow);
+    },
+    onpointermove: (/** @type {PointerEvent} */ event) => {
+      if (drag?.id === event.pointerId) drag.y = event.clientY;
+    },
+    onpointerup: stop,
+    onpointercancel: stop,
+    onlostpointercapture: stop,
+    ondblclick: () => set(null),
+    onfocus: label,
+    onkeydown: (/** @type {KeyboardEvent} */ event) => {
+      const steps = { ArrowDown: 40, ArrowUp: -40, PageDown: 240, PageUp: -240 };
+      if (event.key === 'Home') set(null);
+      else if (event.key in steps) set(clampHeight(current() + steps[event.key]));
+      else return;
+      event.preventDefault();
+    },
+  }, h('span', { class: 'note-resize-grip', 'aria-hidden': 'true' }));
+  return handle;
+}
+
+/** The element that scrolls the open note: the drawer, the list, or the page. @param {HTMLElement} el */
+function scrollParent(el) {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) return node;
+  }
+  return /** @type {HTMLElement} */ (document.scrollingElement ?? document.documentElement);
 }
 
 /**
@@ -277,14 +407,14 @@ export function refreshNote(ctx) {
       id: `note-fields-toggle-${mode}`,
       class: 'icon-btn note-fields-toggle',
       'aria-label': 'Fields',
-      title: shown ? 'Hide fields' : chips.length ? 'Edit fields' : 'Add fields',
+      'data-tip': shown ? 'Hide fields' : chips.length ? 'Edit fields' : 'Add fields',
       'aria-expanded': String(shown),
       'aria-controls': parts.fields.id,
       onclick: () => {
         parts.fields.hidden = !parts.fields.hidden;
         setFieldsShown(!parts.fields.hidden);
         toggle.setAttribute('aria-expanded', String(!parts.fields.hidden));
-        toggle.title = parts.fields.hidden ? (chips.length ? 'Edit fields' : 'Add fields') : 'Hide fields';
+        toggle.dataset.tip = parts.fields.hidden ? (chips.length ? 'Edit fields' : 'Add fields') : 'Hide fields';
       },
     },
     icon('sliders'),
@@ -300,6 +430,7 @@ export function refreshNote(ctx) {
         id: `note-pin-${mode}`,
         class: 'btn btn-sm pin-btn',
         'aria-pressed': String(note.pinned), // the state; the name stays "Pin"
+        'data-tip': note.pinned ? 'Unpin' : 'Pin to the top',
         // Pinning isn't an edit: it doesn't change "Edited" or the order.
         onclick: () => editNote(ctx, noteId, (_data, live) => (live.pinned = !live.pinned), true, { touch: false }),
       },
@@ -314,6 +445,7 @@ export function refreshNote(ctx) {
         type: 'button',
         class: 'icon-btn',
         'aria-label': 'Delete note',
+        'data-tip': 'Delete note',
         onclick: () => {
           const current = getNote(ctx.store.data, noteId);
           closeNote(ctx, { restoreFocus: false });
@@ -324,7 +456,7 @@ export function refreshNote(ctx) {
     ),
     h(
       'button',
-      { type: 'button', class: 'icon-btn', 'aria-label': mode === 'inline' ? 'Fold note' : 'Close', title: mode === 'inline' ? 'Fold (Esc)' : 'Close (Esc)', onclick: () => closeNote(ctx) },
+      { type: 'button', class: 'icon-btn', 'aria-label': mode === 'inline' ? 'Fold note' : 'Close', 'data-tip': mode === 'inline' ? 'Fold (Esc)' : 'Close (Esc)', onclick: () => closeNote(ctx) },
       icon(mode === 'inline' ? 'chevronUp' : 'x'),
     ),
   );
@@ -366,7 +498,7 @@ function copyButton(ctx, noteId, mode) {
       type: 'button',
       class: 'icon-btn',
       'aria-label': 'Copy',
-      title: 'Copy',
+      'data-tip': 'Copy',
       ...menuButtonAttrs(key),
       // Keeps the editor's selection, so "Copy selection" copies what's selected.
       onmousedown: (e) => e.preventDefault(),
@@ -509,7 +641,7 @@ function toolbar(api, noteId, ctx) {
         dataset: { cmd: name },
         'aria-label': label,
         'aria-pressed': 'false',
-        title: shortcut ? `${label} (${shortcut})` : label,
+        'data-tip': shortcut ? `${label} (${shortcut})` : label,
         // mousedown keeps the editor's selection; click runs the command.
         onmousedown: (e) => e.preventDefault(),
         onclick: () => api.run(name),
@@ -544,7 +676,7 @@ function toolbar(api, noteId, ctx) {
     h('span', { class: 'tool-sep', 'aria-hidden': 'true' }),
     h(
       'button',
-      { type: 'button', class: 'tool-btn', 'aria-label': 'Add image', title: 'Add image (or paste / drop one)', onmousedown: (e) => e.preventDefault(), onclick: () => fileInput.click() },
+      { type: 'button', class: 'tool-btn', 'aria-label': 'Add image', 'data-tip': 'Add image (or paste / drop one)', onmousedown: (e) => e.preventDefault(), onclick: () => fileInput.click() },
       icon('image', 16),
     ),
     makeTaskButton(api, noteId, ctx),

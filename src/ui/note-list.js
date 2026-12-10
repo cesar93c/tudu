@@ -146,12 +146,12 @@ function renderNote(note, ctx, groupKey) {
           class: `icon-btn note-pin${note.pinned ? ' on' : ''}`,
           'aria-pressed': String(note.pinned), // the state; the name stays "Pin …"
           'aria-label': `Pin “${title}”`,
-          title: note.pinned ? 'Unpin' : 'Pin to the top',
+          'data-tip': note.pinned ? 'Unpin' : 'Pin to the top',
           onclick: () => ctx.store.update(() => (note.pinned = !note.pinned)),
         },
         icon('pin', 16),
       ),
-      h('button', { type: 'button', class: 'icon-btn task-delete', 'aria-label': `Delete “${title}”`, onclick: () => deleteNote(note, ctx) }, icon('trash', 16)),
+      h('button', { type: 'button', class: 'icon-btn task-delete', 'aria-label': `Delete “${title}”`, 'data-tip': 'Delete note', onclick: () => deleteNote(note, ctx) }, icon('trash', 16)),
     ),
   );
 }
