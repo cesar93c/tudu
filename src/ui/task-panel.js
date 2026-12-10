@@ -117,6 +117,7 @@ function build(dialog, ctx) {
             type: 'button',
             class: 'icon-btn',
             'aria-label': 'Delete task',
+            'data-tip': 'Delete task',
             onclick: () => {
               if (!confirm(`Delete “${task.title}” and its subtasks?`)) return;
               dialog.close();
@@ -125,7 +126,7 @@ function build(dialog, ctx) {
           },
           icon('trash'),
         ),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: () => dialog.close() }, icon('x')),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', 'data-tip': 'Close (Esc)', onclick: () => dialog.close() }, icon('x')),
       ),
     ),
     chips,
@@ -419,7 +420,7 @@ export function fieldRow(field, task, edit, ctx) {
           o.label,
           h(
             'button',
-            { type: 'button', class: 'icon-btn', 'aria-label': `Remove ${o.label}`, onclick: () => edit((data) => toggleValue(data, task, field.id, o.id, false), true) },
+            { type: 'button', class: 'icon-btn', 'aria-label': `Remove ${o.label}`, 'data-tip': `Remove ${o.label}`, onclick: () => edit((data) => toggleValue(data, task, field.id, o.id, false), true) },
             icon('x', 12),
           ),
         ),
@@ -463,7 +464,7 @@ export function fieldRow(field, task, edit, ctx) {
         { type: 'button', class: 'link-btn', onclick: () => edit((data) => setValue(data, task, field.id, ctx.today()), true) },
         'Today',
       ),
-      value && h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Clear ${field.name}`, onclick: () => edit((data) => setValue(data, task, field.id, ''), true) }, icon('x', 14)),
+      value && h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Clear ${field.name}`, 'data-tip': `Clear ${field.name}`, onclick: () => edit((data) => setValue(data, task, field.id, ''), true) }, icon('x', 14)),
     );
   } else {
     control = h('input', { id, value, placeholder: 'Empty', oninput: (e) => edit((data) => setValue(data, task, field.id, e.target.value)) });
@@ -599,6 +600,7 @@ function subtaskRow(task, sub, edit) {
           type: 'button',
           class: 'icon-btn',
           'aria-label': `Add description to ${sub.title}`,
+          'data-tip': 'Add description',
           onclick: () => {
             note.hidden = false;
             note.focus();
@@ -606,7 +608,7 @@ function subtaskRow(task, sub, edit) {
         },
         icon('note', 14),
       ),
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Delete subtask ${sub.title}`, onclick: () => edit(() => removeSubtask(task, sub.id), true) }, icon('x', 14)),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Delete subtask ${sub.title}`, 'data-tip': 'Delete subtask', onclick: () => edit(() => removeSubtask(task, sub.id), true) }, icon('x', 14)),
     ),
     note,
   );
@@ -646,7 +648,7 @@ function commentSection(task, edit) {
               'div',
               { class: 'panel-comment-meta' },
               h('time', { class: 'muted small', datetime: c.createdAt }, formatCommentDate(c.createdAt)),
-              h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Delete comment from ${formatCommentDate(c.createdAt)}`, onclick: () => edit(() => removeComment(task, c.id), true) }, icon('x', 14)),
+              h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Delete comment from ${formatCommentDate(c.createdAt)}`, 'data-tip': 'Delete comment', onclick: () => edit(() => removeComment(task, c.id), true) }, icon('x', 14)),
             ),
             h('p', { class: 'panel-comment-text' }, linkText(c.text)),
           ),

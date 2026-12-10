@@ -314,7 +314,8 @@ body[data-side='notes'] .main > * {
 /* Tooltips hang from the right edge: these buttons sit at the window's edge. */
 .appbar-actions [data-tip]::after,
 .panel-header-actions [data-tip]::after,
-.note-row > .icon-btn[data-tip]::after {
+.note-row > .icon-btn[data-tip]::after,
+.task-row > .icon-btn[data-tip]::after {
   left: auto;
   right: 0;
   transform: none;
@@ -1042,6 +1043,7 @@ kbd {
   opacity: 1;
 }
 .tips-off [data-tip]::after,
+.is-dragging [data-tip]::after,
 [data-tip][aria-expanded='true']::after {
   visibility: hidden;
   opacity: 0;

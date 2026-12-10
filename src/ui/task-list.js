@@ -147,7 +147,7 @@ function renderTask(task, ctx, groupKey) {
           type: 'button',
           class: 'drag-handle',
           'aria-label': `Move “${task.title}”. Use arrow keys: up and down to reorder, left and right to change group.`,
-          title: 'Drag to move',
+          'data-tip': 'Drag to move',
         },
         icon('grip', 16),
       ),
@@ -161,7 +161,7 @@ function renderTask(task, ctx, groupKey) {
       ),
       h(
         'button',
-        { type: 'button', class: 'icon-btn task-delete', 'aria-label': `Delete “${task.title}”`, onclick: () => deleteTask(task, ctx) },
+        { type: 'button', class: 'icon-btn task-delete', 'aria-label': `Delete “${task.title}”`, 'data-tip': 'Delete task', onclick: () => deleteTask(task, ctx) },
         icon('trash', 16),
       ),
       // Last, so an active shortcut (like 🚩) sits flush right even when delete is hidden.
@@ -330,7 +330,7 @@ function shortcutButtons(task, ctx) {
         style: { '--shortcut': option.color },
         'aria-pressed': String(on),
         'aria-label': on ? `Remove ${label} from “${task.title}”` : `Set ${label} on “${task.title}”`,
-        title: on ? `Remove ${label}` : `Set ${label}`,
+        'data-tip': on ? `Remove ${label}` : `Set ${label}`,
         onclick: () => ctx.store.update((data) => toggleValue(data, task, field.id, option.id, !on)),
       },
       h('span', { class: isEmojiShortcut(option.shortcut) ? 'emoji' : 'shortcut-text', 'aria-hidden': 'true' }, option.shortcut),
