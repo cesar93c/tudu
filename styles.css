@@ -3800,3 +3800,76 @@ body[data-side='notes'] #quick-add-submit {
   background: var(--accent);
   color: var(--accent-text);
 }
+
+/* ---------- A note in its own window (?note=, src/ui/note-window.js) ---------- */
+/* The window is the note: no top bar, view header or quick add. */
+body.note-window .appbar,
+body.note-window #main-top,
+body.note-window #fab {
+  display: none;
+}
+body.note-window .main {
+  padding: 0;
+}
+body.note-window #tasks {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.note-window-root {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px clamp(16px, 4vw, 28px) 16px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The text fills the window; the window's size is the note's height. */
+.note-window-root .note-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.note-window-root .note-editor-host {
+  flex: 1;
+}
+.note-window-root .note-body,
+.note-window-root .note-markdown {
+  min-height: 100%;
+}
+.note-window-root .note-toolbar {
+  top: 0;
+}
+/* The title on top: not a button here (the window doesn't fold). */
+.note-window-title,
+.note-window-title:hover {
+  margin: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: default;
+}
+.note-window-state {
+  margin: auto;
+  max-width: 420px;
+}
+.note-window-state h1:focus {
+  outline: none;
+}
+.note-window-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* In the main window: a note open in a window of its own says so in its row. */
+.note-in-window {
+  color: var(--text);
+  font-weight: 600;
+}
+.note.in-window .note-excerpt {
+  opacity: 0.7;
+}

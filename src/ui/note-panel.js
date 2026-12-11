@@ -2,7 +2,8 @@
 //
 // In the List layout a note opens in place: its row expands into the full editor, right in the
 // list. In the Board layout (columns are too narrow to write in) it opens in the drawer on the right.
-// Only one note is open at a time.
+// In a note's own window (?note=, see ui/note-window.js) it fills the window. One note is open
+// per window; "Open in new window" moves a note to a window of its own.
 //
 // The editor (vendor/editor.js, ~540 KB) is loaded the first time a note opens. If it can't load,
 // the body is shown as Markdown in a plain text box that still saves.
@@ -18,7 +19,7 @@ import { createTasks } from './quick-add.js';
 import { autoGrow, fieldRow } from './task-panel.js';
 
 /**
- * @typedef {{ noteId: string, mode: 'inline' | 'drawer', root: HTMLElement,
+ * @typedef {{ noteId: string, mode: 'inline' | 'drawer' | 'window', root: HTMLElement,
  *   parts: { title: HTMLElement, head: HTMLElement, fields: HTMLElement, body: HTMLElement, foot: HTMLElement },
  *   api: any, order: string[], unlisten?: () => void }} OpenNote
  *   (`order`: the list order when the note opened, kept while it's open so rows don't jump as it's edited.)
@@ -50,6 +51,11 @@ export function inlineNote() {
   return open?.mode === 'inline' ? open : null;
 }
 
+/** The note filling its own window, or null. */
+export function windowNote() {
+  return open?.mode === 'window' ? open : null;
+}
+
 /** True while a change comes from the open note: the list doesn't need to (and mustn't) redraw. */
 export function isNoteEditing() {
   return noteEditing;
@@ -76,17 +82,20 @@ export function flushNotePanel() {
  * @param {string} noteId @param {{ focusBody?: boolean }} [options] focusBody: cursor in the text (new notes)
  */
 export function openNote(ctx, noteId, { focusBody = false } = {}) {
-  const mode = ctx.ui.config.layout === 'board' ? 'drawer' : 'inline';
+  const mode = ctx.windowNoteId ? 'window' : ctx.ui.config.layout === 'board' ? 'drawer' : 'inline';
   if (open?.noteId === noteId && open.mode === mode) return focusOpenNote(focusBody);
   if (open) closeNote(ctx, { restoreFocus: false });
   const note = getNote(ctx.store.data, noteId);
   if (!note) return;
 
-  const root = mode === 'drawer' ? dialog() : h('div', { class: 'note-open', role: 'region' });
-  open = { noteId, mode, root, parts: buildParts(root, noteId), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
+  const root = mode === 'drawer' ? dialog() : h('div', { class: mode === 'window' ? 'note-open note-window-root' : 'note-open', role: 'region' });
+  open = { noteId, mode, root, parts: buildParts(root, noteId, mode), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
   mountEditor(open, note, ctx, focusBody);
 
-  if (mode === 'drawer') {
+  if (mode === 'window') {
+    // The window is the note: no folding, no click-outside; it closes with its ✕ or ⌘W.
+    ctx.render();
+  } else if (mode === 'drawer') {
     const d = dialog();
     d.onclick = (event) => {
       if (event.target === d) d.close();
@@ -185,9 +194,12 @@ function focusOpenNote(focusBody) {
   else open.api?.focusBody();
 }
 
-/** The fixed sections of an open note. Refreshes rebuild head, fields and foot, never the editor. */
-/** @param {HTMLElement} root @param {string} noteId */
-function buildParts(root, noteId) {
+/**
+ * The fixed sections of an open note. Refreshes rebuild head, fields and foot, never the editor.
+ * In its own window the text fills the window, so there's no height bar (the window's size is it).
+ * @param {HTMLElement} root @param {string} noteId @param {OpenNote['mode']} mode
+ */
+function buildParts(root, noteId, mode) {
   const parts = {
     title: h('h2', { class: 'visually-hidden', id: root.id === 'note-dialog' ? 'note-dialog-title' : null }),
     head: h('div', { class: 'note-head' }),
@@ -195,6 +207,10 @@ function buildParts(root, noteId) {
     body: h('section', { class: 'note-editor', 'aria-label': 'Note text' }),
     foot: h('p', { class: 'muted small panel-foot' }),
   };
+  if (mode === 'window') {
+    fill(root, parts.title, parts.head, parts.fields, parts.body, parts.foot);
+    return parts;
+  }
   applyTextHeight(root, textHeight(noteId));
   fill(root, parts.title, parts.head, parts.fields, parts.body, resizeHandle(root, noteId), parts.foot);
   return parts;
@@ -439,6 +455,20 @@ export function refreshNote(ctx) {
     ),
     copyButton(ctx, noteId, mode),
     toggle,
+    // Only where a note can have a window of its own (Chrome on a computer, saving to a folder).
+    mode !== 'window' && ctx.windows?.supported()
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'icon-btn',
+            'aria-label': 'Open in new window',
+            'data-tip': 'Open in new window (or ⌘-click a note)',
+            onclick: () => ctx.openNoteWindow(noteId),
+          },
+          icon('popout'),
+        )
+      : null,
     h(
       'button',
       {
@@ -448,32 +478,39 @@ export function refreshNote(ctx) {
         'data-tip': 'Delete note',
         onclick: () => {
           const current = getNote(ctx.store.data, noteId);
+          if (mode === 'window') return current && ctx.deleteWindowNote(current);
           closeNote(ctx, { restoreFocus: false });
           if (current && !current.draft) deleteNote(current, ctx);
         },
       },
       icon('trash'),
     ),
-    h(
-      'button',
-      { type: 'button', class: 'icon-btn', 'aria-label': mode === 'inline' ? 'Fold note' : 'Close', 'data-tip': mode === 'inline' ? 'Fold (Esc)' : 'Close (Esc)', onclick: () => closeNote(ctx) },
-      icon(mode === 'inline' ? 'chevronUp' : 'x'),
-    ),
+    mode === 'window'
+      ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close window', 'data-tip': 'Close window (⌘W)', onclick: () => ctx.closeWindow() }, icon('x'))
+      : h(
+          'button',
+          { type: 'button', class: 'icon-btn', 'aria-label': mode === 'inline' ? 'Fold note' : 'Close', 'data-tip': mode === 'inline' ? 'Fold (Esc)' : 'Close (Esc)', onclick: () => closeNote(ctx) },
+          icon(mode === 'inline' ? 'chevronUp' : 'x'),
+        ),
   );
 
   // The top shows the title (edited as the text's first line) and folds the note when clicked.
-  const fold = h(
-    'button',
-    {
-      type: 'button',
-      class: 'note-open-title',
-      'aria-expanded': 'true',
-      title: mode === 'inline' ? 'Fold' : 'Close',
-      onclick: () => closeNote(ctx),
-    },
-    h('span', { class: 'note-open-title-text' }, title),
-    h('span', { class: 'visually-hidden' }, mode === 'inline' ? ' (fold)' : ' (close)'),
-  );
+  // In its own window it's just the title: the window doesn't fold.
+  const fold =
+    mode === 'window'
+      ? h('h1', { class: 'note-open-title note-window-title' }, h('span', { class: 'note-open-title-text' }, title))
+      : h(
+          'button',
+          {
+            type: 'button',
+            class: 'note-open-title',
+            'aria-expanded': 'true',
+            title: mode === 'inline' ? 'Fold' : 'Close',
+            onclick: () => closeNote(ctx),
+          },
+          h('span', { class: 'note-open-title-text' }, title),
+          h('span', { class: 'visually-hidden' }, mode === 'inline' ? ' (fold)' : ' (close)'),
+        );
   fill(parts.head,
     h('div', { class: 'note-head-row' }, fold, actions),
     chips.length ? h('div', { class: 'note-meta-row' }, h('div', { class: 'task-meta' }, chips)) : null,
@@ -578,6 +615,7 @@ function mountEditor(state, note, ctx, focusBody) {
           // The header shows the title as it's typed (the panel doesn't rebuild while typing).
           const text = state.parts.head.querySelector('.note-open-title-text');
           if (text) text.textContent = title || 'Untitled';
+          if (state.mode === 'window') ctx.setWindowTitle(title);
           edit((_data, live) => {
             live.title = title;
             live.body = body;
@@ -608,7 +646,8 @@ function mountEditor(state, note, ctx, focusBody) {
           }
         },
         askLink: (currentHref) => window.prompt('Link address (leave empty to remove the link)', currentHref),
-        onEscape: () => closeNote(ctx),
+        // In its own window Esc does nothing: one stray key mustn't close the window.
+        onEscape: () => state.mode !== 'window' && closeNote(ctx),
       });
       state.api = api;
       loading.remove();

@@ -15,13 +15,33 @@ import { isInstalled, openSettings, refreshSettings } from './ui/settings-dialog
 import { openTaskPanel, refreshTaskPanel } from './ui/task-panel.js';
 import { renderTasks } from './ui/task-list.js';
 import { createNote, renderNotes } from './ui/note-list.js';
-import { closeNote, flushNotePanel, isNoteEditing, keepNoteFocus, openNote, openNoteId, refreshNote } from './ui/note-panel.js';
+import { closeNote, flushNotePanel, isNoteEditing, keepNoteFocus, openNote, openNoteId, refreshNote, windowNote } from './ui/note-panel.js';
+import { renderWindowState, setupWindows } from './ui/note-window.js';
+import { setTheme } from './ui/theme.js';
+import { getNote, removeNote } from './notes.js';
+import { noteIdFromSearch } from './windows.js';
 import { installTooltips, renderFilters, renderGroupControl, renderLayoutSwitch, renderSortControl, renderViewActions } from './ui/toolbar.js';
 
 const UI_KEY = 'simple-todo:ui';
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 
 const store = createStore();
+
+/**
+ * Set when this page is a note's own window (?note=<id>): it shows only that note. Only where
+ * notes can be saved to a folder; elsewhere the address opens the full app.
+ */
+const windowNoteId = folderSupported ? noteIdFromSearch(location.search) : null;
+if (windowNoteId) {
+  document.body.classList.add('note-window');
+  store.limitNotesTo(windowNoteId);
+}
+/**
+ * A note window's state, until (and after) it shows its note.
+ * ('closing': deleting its note; nothing to show until that's done.)
+ * @type {{ state: 'loading' | 'permission' | 'no-folder' | 'duplicate' | 'ready' | 'closing' | 'deleted', undo: any }}
+ */
+const noteWindow = { state: 'loading', undo: null };
 
 /**
  * View state is a per-browser convenience, so it lives in localStorage, not in the data file.
@@ -126,9 +146,67 @@ const ctx = {
     openTaskPanel($('task-dialog'), ctx, taskId);
   },
 
-  /** Opens a note: expanded in the list, or in the drawer on the board. @param {string} noteId @param {{ focusBody?: boolean }} [options] */
+  /**
+   * Opens a note: expanded in the list, or in the drawer on the board. A note open in a window of
+   * its own brings that window to the front instead.
+   * @param {string} noteId @param {{ focusBody?: boolean }} [options]
+   */
   openNote(noteId, options) {
+    if (!windowNoteId && windows.has(noteId)) return void windows.open(noteId);
     openNote(ctx, noteId, options);
+  },
+
+  /** The id of the note open in this window (or null). */
+  openNoteId: () => openNoteId(),
+
+  /** Set in a note's own window: the note it shows. */
+  windowNoteId,
+
+  /** Notes in windows of their own (see ui/note-window.js); set below. */
+  windows: /** @type {ReturnType<typeof setupWindows>} */ (/** @type {any} */ (null)),
+
+  /**
+   * Opens a note in a window of its own (from a click). The note folds here first, so its last
+   * keystrokes are saved before the window reads the file. @param {string} noteId
+   */
+  openNoteWindow(noteId) {
+    if (!windows.supported()) return ctx.openNote(noteId);
+    // A new note nothing was written in yet becomes a real note: the window reads it from its file.
+    if (getNote(store.data, noteId)?.draft) {
+      store.update((data) => {
+        const live = getNote(data, noteId);
+        if (live) delete live.draft;
+      });
+    }
+    if (openNoteId() === noteId) closeNote(ctx, { restoreFocus: false });
+    store.flush();
+    windows.open(noteId);
+    render();
+  },
+
+  /** Note window: deletes its note, then closes if the main window offers Undo. @param {import('./notes.js').Note} note */
+  async deleteWindowNote(note) {
+    const copy = structuredClone(note);
+    noteWindow.state = 'closing';
+    render(); // closes the editor, which sends its last keystrokes
+    store.update((data) => removeNote(data, note.id));
+    await store.settled();
+    if (await windows.announceDelete(copy)) return window.close();
+    // No main window open: Undo is offered here.
+    Object.assign(noteWindow, { state: 'deleted', undo: copy });
+    render();
+  },
+
+  /** Note window: saves, then closes the window. */
+  async closeWindow() {
+    flushNotePanel();
+    await store.settled();
+    window.close();
+  },
+
+  /** Note window: the window's title follows the note's. @param {string} title */
+  setWindowTitle(title) {
+    document.title = `${title || 'Untitled'} · TuDú`;
   },
 
   /**
@@ -183,7 +261,50 @@ function focusMark() {
   return null;
 }
 
+let closingEditor = false;
+/** A note's own window: the note, or why it can't be shown. */
+function renderNoteWindow() {
+  const el = $('tasks');
+  const id = /** @type {string} */ (windowNoteId);
+  const note = getNote(store.data, id);
+  // Not showing the note any more (deleted, closing): close its editor (which saves its last
+  // keystrokes and renders again); renders during that wait for it.
+  if (noteWindow.state !== 'ready' && windowNote()) {
+    if (closingEditor) return;
+    closingEditor = true;
+    try {
+      closeNote(ctx, { restoreFocus: false });
+    } finally {
+      closingEditor = false;
+    }
+    return;
+  }
+  if (noteWindow.state === 'closing') return;
+  if (noteWindow.state === 'ready' && !note && !windowNote()) noteWindow.state = 'deleted';
+  // Back after Undo (in this window or another): show it again.
+  if (noteWindow.state === 'deleted' && note) Object.assign(noteWindow, { state: 'ready', undo: null });
+  if (noteWindow.state === 'ready' && note) {
+    const open = windowNote();
+    if (!open) return openNote(ctx, id, { focusBody: true }); // renders again once open
+    if (open.root.parentElement !== el) fill(el, open.root);
+    ctx.setWindowTitle(note.title);
+    const restore = keepNoteFocus();
+    refreshNote(ctx);
+    restore?.();
+    return;
+  }
+  document.title = noteWindow.state === 'deleted' ? 'Note deleted · TuDú' : 'TuDú';
+  if (noteWindow.state === 'ready') return; // the note is on its way (its file is being written)
+  const undo = noteWindow.undo;
+  renderWindowState(el, noteWindow.state, {
+    onAllow: () => void store.reconnect().then(startNoteWindow),
+    onClose: () => window.close(),
+    onUndo: undo ? () => store.update((data) => !getNote(data, undo.id) && data.notes.push(undo)) : null,
+  });
+}
+
 function render() {
+  if (windowNoteId) return renderNoteWindow();
   const mark = focusMark();
   const name = ctx.activeView().name;
   const notes = ui.side === 'notes';
@@ -317,7 +438,8 @@ document.addEventListener('keydown', (event) => {
     lastUndo();
     return;
   }
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  // A note's window has no list, search or quick add to send keys to.
+  if (event.metaKey || event.ctrlKey || event.altKey || windowNoteId) return;
   // t is always a task and n always a note, switching sides when needed.
   if (key === 't') {
     event.preventDefault();
@@ -354,12 +476,57 @@ store.subscribe((reason, detail) => {
     }
     return;
   }
+  if (reason === 'written') return; // ui/note-window.js tells the other windows
+  if (reason === 'deleted') {
+    // A note's window whose note was deleted elsewhere: drop it here too, without writing it back.
+    if (detail && detail === windowNoteId) {
+      noteWindow.state = 'deleted';
+      store.forgetNote(detail);
+    }
+    return; // the main window keeps its open note, as before
+  }
   render();
   refreshTaskPanel($('task-dialog'), ctx);
 });
 
 // Tasks and notes changed by other apps (the MCP server, Obsidian, a transcription tool…) show up on return.
 window.addEventListener('focus', () => void store.refreshFromFolder(openNoteId()));
+
+// Light/Dark chosen in another TuDú window (Settings) applies here too.
+window.addEventListener('storage', (event) => {
+  if (event.key === 'simple-todo:theme') setTheme(event.newValue === 'light' || event.newValue === 'dark' ? event.newValue : 'system');
+});
+
+// ---- Notes in windows of their own ---------------------------------------
+
+const windows = setupWindows(ctx, {
+  noteId: windowNoteId,
+  onChange() {
+    // A note that now has a window of its own folds here (its last keystrokes are saved).
+    const id = openNoteId();
+    if (id && windows.has(id)) closeNote(ctx, { restoreFocus: false });
+    render();
+  },
+  onDeleted(note) {
+    toast(`Deleted “${note.title || 'Untitled'}”`, {
+      label: 'Undo',
+      onClick: () => store.update((data) => !getNote(data, note.id) && data.notes.push(note)),
+    });
+  },
+});
+ctx.windows = windows;
+
+/** A note's window, once the folder is loaded: show the note (or why not). */
+async function startNoteWindow() {
+  // Still no access (or the browser said no): ask again rather than say there's no folder.
+  if (store.status === 'needs-permission' || (store.status === 'error' && !store.notesInFolder)) noteWindow.state = 'permission';
+  else if (!store.notesInFolder) noteWindow.state = 'no-folder';
+  else noteWindow.state = (await windows.claim()) ? 'ready' : 'duplicate';
+  render();
+  // The note already has a window (asked to come to the front): this one isn't needed. The message
+  // stays if the browser doesn't let it close.
+  if (noteWindow.state === 'duplicate') window.close();
+}
 
 // Shadow under the fixed top area once the tasks start scrolling beneath it.
 const main = /** @type {HTMLElement} */ (document.querySelector('.main'));
@@ -389,8 +556,9 @@ setInterval(() => {
 // ---- Start ------------------------------------------------------------------
 
 render();
+if (windowNoteId) store.init().then(startNoteWindow, startNoteWindow);
 // Then bring the MCP connector in the folder (if it's been added) up to date with this version.
-store.init().then(() => syncConnector(store, false)).catch((error) => console.warn('MCP connector not updated:', error));
+else store.init().then(() => syncConnector(store, false)).catch((error) => console.warn('MCP connector not updated:', error));
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && location.hostname !== 'localhost') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -114,6 +114,7 @@ const ICONS = {
   numbered: 'M10 6h10M10 12h10M10 18h10M4 4.5h1.5v4M4 8.5h3M4 14.5c.5-1 3-1 3 .5S4 17 4 19.5h3',
   checklist: 'M4 5h4v4H4zM4 15h4v4H4zM5 17l1 1 2-2.5M12 7h8M12 17h8',
   quote: 'M5 10h4v6H5zM5 10c0-3 1-5 4-6M14 10h4v6h-4zM14 10c0-3 1-5 4-6',
+  popout: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   totask: 'M4 12l4 4 8-9M14 17h6M17 14l3 3-3 3',
 };
 

@@ -7,6 +7,7 @@
 
 import { BACKUPS_DIR } from './backups.js';
 import { ATTACHMENTS_DIR, NOTES_DIR } from './notes.js';
+import { TASKS_WRITTEN_KEY } from './windows.js';
 
 const FILE_NAME = 'todos.json';
 const LOCAL_KEY = 'simple-todo:data';
@@ -346,6 +347,29 @@ export function writeLocal(data) {
     localStorage.setItem(LOCAL_KEY, JSON.stringify(data));
   } catch {
     // Storage full or blocked: the folder (if any) still has the data.
+  }
+}
+
+/**
+ * Records that a TuDú window just wrote todos.json (its modified time), for the app's other windows:
+ * a todos.json changed by another TuDú window is merged, not treated as another app's change.
+ * @param {number} modified
+ */
+export function markTasksWritten(modified) {
+  try {
+    localStorage.setItem(TASKS_WRITTEN_KEY, String(modified));
+  } catch {
+    // Storage blocked: other windows treat the change as another app's (backed up, never lost).
+  }
+}
+
+/** The modified time of todos.json as a TuDú window last wrote it, or null. */
+export function tasksWrittenMark() {
+  try {
+    const value = Number(localStorage.getItem(TASKS_WRITTEN_KEY));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
   }
 }
 

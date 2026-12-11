@@ -115,6 +115,8 @@ function renderNote(note, ctx, groupKey) {
   const groupBy = ctx.ui.config.groupBy;
   // The row shows the date the list is sorted by, so the order explains itself.
   const byCreated = ctx.ui.config.sortBy === 'created';
+  // Open in a window of its own: clicking it brings that window to the front (ctx.openNote).
+  const elsewhere = Boolean(ctx.windows?.has(note.id));
 
   const tags = noteFields(data)
     .filter((field) => note.values[field.id])
@@ -127,17 +129,35 @@ function renderNote(note, ctx, groupKey) {
 
   return h(
     'li',
-    { class: `note${board ? ' card' : ''}${note.pinned ? ' pinned' : ''}`, dataset: { id: note.id } },
+    { class: `note${board ? ' card' : ''}${note.pinned ? ' pinned' : ''}${elsewhere ? ' in-window' : ''}`, dataset: { id: note.id } },
     h(
       'div',
       // A click anywhere on the row opens the note (the title button stays the keyboard way in).
-      { class: 'note-row', onclick: (event) => openFromRow(event, () => ctx.openNote(note.id)) },
+      // ⌘-click (Ctrl-click) or a middle click opens it in a window of its own, as links do.
+      { class: 'note-row', onclick: (event) => openFromRow(event, () => openFrom(event, note.id, ctx)), onauxclick: (event) => openFromRow(event, () => openFrom(event, note.id, ctx)) },
       h(
         'div',
         { class: 'note-main' },
-        h('button', { type: 'button', class: 'task-title note-title', onclick: () => ctx.openNote(note.id) }, title),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'task-title note-title',
+            'aria-describedby': elsewhere ? `in-window-${note.id}` : null,
+            onclick: (event) => openFrom(event, note.id, ctx),
+            onauxclick: (event) => openFrom(event, note.id, ctx),
+            onmousedown: (event) => event.button === 1 && event.preventDefault(), // no autoscroll on a middle click
+          },
+          title,
+        ),
         text && h('p', { class: 'note-excerpt' }, linkText(text)),
-        h('div', { class: 'task-meta' }, tags, h('span', { class: 'meta-item note-edited' }, byCreated ? `Created ${formatEdited(note.created, today)}` : `Edited ${formatEdited(note.updated, today)}`)),
+        h(
+          'div',
+          { class: 'task-meta' },
+          elsewhere && h('span', { class: 'meta-item note-in-window', id: `in-window-${note.id}` }, icon('popout', 14), 'Open in another window'),
+          tags,
+          h('span', { class: 'meta-item note-edited' }, byCreated ? `Created ${formatEdited(note.created, today)}` : `Edited ${formatEdited(note.updated, today)}`),
+        ),
       ),
       h(
         'button',
@@ -154,6 +174,20 @@ function renderNote(note, ctx, groupKey) {
       h('button', { type: 'button', class: 'icon-btn task-delete', 'aria-label': `Delete “${title}”`, 'data-tip': 'Delete note', onclick: () => deleteNote(note, ctx) }, icon('trash', 16)),
     ),
   );
+}
+
+/**
+ * Opens a note from a click: in a window of its own for ⌘-click, Ctrl-click or a middle click
+ * (where windows are offered), in place otherwise. Other buttons do nothing.
+ * @param {MouseEvent} event @param {string} noteId
+ */
+function openFrom(event, noteId, ctx) {
+  if (event.button > 1) return;
+  const ownWindow = event.button === 1 || event.metaKey || event.ctrlKey;
+  if (ownWindow && ctx.windows?.supported()) {
+    event.preventDefault();
+    ctx.openNoteWindow(noteId);
+  } else if (event.button === 0) ctx.openNote(noteId);
 }
 
 /** "today 14:05", "yesterday", "Nov 3", "Nov 3, 2025". @param {string} iso @param {string} today */

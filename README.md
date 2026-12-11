@@ -12,7 +12,7 @@ A simple, friendly to-do app that runs in your browser and saves your tasks and 
 - **All tasks** plus your own saved views, picked from the title (“All tasks ▾”). When you change filters, grouping or layout, “Unsaved changes” appears next to the title with Save / Reset
 - Completed tasks disappear (with Undo). Turn on **Show completed tasks** in the Filters menu to see them
 - **Celebrations:** completing a task plays a short random animation with the dog from the logo (it wags, tilts its head, jumps, runs across, or throws bones) and a short bark. Turn the animation or the sound off on its own in Settings › Celebrations ([spec](docs/specs/celebrations.md))
-- **Notes** next to tasks (Tasks | Notes switch in the top bar), with the same fields and tags, sorting by last edit or creation date, formatting, pasted screenshots, and checklist items you can turn into tasks. Each note is a Markdown file other apps can open ([details](#notes))
+- **Notes** next to tasks (Tasks | Notes switch in the top bar), with the same fields and tags, sorting by last edit or creation date, formatting, pasted screenshots, checklist items you can turn into tasks, and several notes open at once, each in its own window. Each note is a Markdown file other apps can open ([details](#notes))
 - Light and dark mode (follows the system; change it in Settings), keyboard shortcuts, works offline, installable as an app
 - **On a phone:** swipe a task right to complete it or left to delete it (both with Undo), press and hold to drag it, a **+** button to add from anywhere in the list, and menus that open as sheets from the bottom. On iPhone, add TuDú to the Home Screen so Safari keeps your data ([spec](docs/specs/mobile.md))
 
@@ -63,7 +63,7 @@ While you type a shortcut, a list of suggestions appears (your existing projects
 
 Pasting several lines (from Notes, Notion, Slack, a list…) asks whether to create one task per line; bullets, numbers and `[ ]` checkboxes are removed, and each line keeps its shortcuts.
 
-Keyboard: `t` add a task (`n` on the Notes side) · `/` search · `↑↓` move in menus · `Esc` close · `⌘Z` undo the last delete or completion.
+Keyboard: `t` add a task (`n` on the Notes side) · `/` search · `↑↓` move in menus · `Esc` close · `⌘Z` undo the last delete or completion · `⌘`-click a note to open it in its own window.
 
 ### Search
 
@@ -75,6 +75,7 @@ Switch to **Notes** in the top bar. Each side keeps its own views, filters and l
 
 - Click **New note…** (or press `n`) and start writing: the note opens right in the list, titled with the date and time until you rename it. Or type a title with shortcuts (`Kickoff #ClientX @Ana`) and press Enter. A new note left empty is discarded.
 - Click a note to expand it in place; Esc, the ⌃ button or clicking its title at the top folds it. On the Board layout notes open in a panel on the right.
+- **Open in new window** (in an open note's header, or ⌘-click / middle-click a note) puts the note in a window of its own, so several notes can be open side by side. Each window has everything the note has (fields, pin, copy, Make task, images, delete with Undo); the text fills the window, so resize the window instead of using the height bar. The list says "Open in another window" on that note, and clicking it brings the window to the front. Windows keep each other up to date as you type (titles, fields, tasks made from a note), and a note is only edited in one window at a time. Close it with ✕ or ⌘W (Esc doesn't close it). Chrome on a computer, with a folder chosen.
 - Drag the bar under the text down to give a note more room to write (or up for less); the page scrolls along. This browser remembers each note's height; double-click the bar to go back to the default. Keyboard: focus the bar, then ↑/↓ or Page Up/Down, Home to reset.
 - The title is the first line of the text. Fields are tucked away under **Edit fields** (the note's values show as chips above the text).
 - Format with the toolbar, or type as you would in Notion: `# ` heading, `- ` bullet, `1. ` numbered, `[] ` or `- [ ] ` checkbox, `> ` quote, `**bold**`, `*italic*`, ⌘B, ⌘I, ⌘K for a link (⌘-click opens it).
@@ -190,6 +191,8 @@ src/
   quickadd.js         Quick-add parser (pure)
   search.js           Search: accents, phrases, exclusions, #@!^ filters, ranking, snippets (pure; app and MCP server)
   backups.js          Backup folder names and pruning (pure; app and MCP server)
+  merge.js            Merges todos.json when two TuDú windows change it at once (pure)
+  windows.js          A note in its own window: address, window and lock names, messages between windows (pure)
   autocomplete.js     Shortcut suggestions (pure)
   celebrate.js        Which celebration plays when a task is completed (pure)
   paste.js            Split pasted text into task lines (pure)
@@ -198,10 +201,10 @@ src/
   notes.js            Notes as Markdown files: read/write, file and image names (pure)
   frontmatter.js      YAML header of note files, keeping other apps' keys (pure)
   storage.js          Folder (File System Access API), localStorage, IndexedDB, export/import
-  store.js            State, change notifications, debounced saving; notes saved file by file; reloads and conflict backups when other apps change the files
+  store.js            State, change notifications, debounced saving; notes saved file by file; reloads and conflict backups when other apps change the files; merges with other TuDú windows
   connector.js        Puts the MCP connector in the folder and keeps it current; the Terminal setup line
   app.js              Wiring, keyboard shortcuts
-  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, celebrations (celebrate.js: the dog)
+  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, note windows (note-window.js: opening them, which notes have one, keeping windows in step), celebrations (celebrate.js: the dog)
 mcp/                  Local MCP server (Node, no dependencies), built into vendor/tudu-mcp.mjs
   server.js           MCP over stdio (JSON-RPC), confirmation dialog, apply
   setup.js            `setup claude|json`: register with Claude Code, or print the JSON entry

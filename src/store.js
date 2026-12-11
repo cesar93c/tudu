@@ -17,8 +17,13 @@
 //   - A file that changed on disk since TuDú last read or wrote it is never overwritten blindly.
 //     todos.json: the file wins and TuDú's version goes to .tudu-backups/. A note: TuDú's version
 //     is written and the other one goes to .tudu-backups/. Either way a 'conflict' event says so.
+//   - Except when the change came from another TuDú window (a note open in its own window): each
+//     window records when it wrote todos.json (storage.markTasksWritten), and a window that finds
+//     the file changed that way merges both windows' changes (merge.js) instead.
+//   - A note window (limitNotesTo) writes only its own note's file, besides todos.json.
 
 import { backupName, backupsToRemove } from './backups.js';
+import { mergeData } from './merge.js';
 import { normalizeData, uid } from './model.js';
 import { NOTES_DIR, attachmentName, attachmentsIn, needsRename, noteFromFile, noteToFile, uniqueFileName } from './notes.js';
 import * as storage from './storage.js';
@@ -61,8 +66,19 @@ export function createStore(io = storage) {
   /** Writes run one at a time, in order. */
   let queue = Promise.resolve();
   const listeners = new Set();
+  /** In a note's own window: the only note whose file this store writes (null: all of them). */
+  let onlyNoteId = /** @type {string | null} */ (null);
+  /** Open notes already reported deleted by another app (reported once). */
+  const reportedGone = new Set();
 
-  /** @param {'data' | 'status' | 'conflict' | 'reloaded'} reason @param {string} [detail] */
+  /**
+   * 'data': something changed. 'status': saving status. 'conflict': another app's change (detail:
+   * the message). 'reloaded': the open note was replaced by its file (detail: its id). 'written':
+   * files were written (other TuDú windows should look again). 'deleted': the open note's file was
+   * deleted elsewhere (detail: its id; the note is kept until the UI says otherwise).
+   * @typedef {'data' | 'status' | 'conflict' | 'reloaded' | 'written' | 'deleted'} StoreEvent
+   * @param {StoreEvent} reason @param {string} [detail]
+   */
   const emit = (reason, detail) => listeners.forEach((fn) => fn(reason, detail));
   const setStatus = (next, message = '') => {
     status = next;
@@ -128,9 +144,13 @@ export function createStore(io = storage) {
     return notes;
   }
 
-  /** Writes the notes whose text changed, renames retitled ones, and removes deleted ones. */
+  /**
+   * Writes the notes whose text changed, renames retitled ones, and removes deleted ones.
+   * @returns {Promise<boolean>} whether any file was written or removed
+   */
   async function writeNotes() {
-    if (!folder) return;
+    if (!folder) return false;
+    let wrote = false;
     const alive = new Set(data.notes.map((n) => n.id));
     // Files of deleted notes can be reused right away (e.g. delete "X", then create a new "X").
     const freed = new Set([...written].filter(([id]) => !alive.has(id)).map(([, w]) => lc(w.file)));
@@ -149,6 +169,7 @@ export function createStore(io = storage) {
 
     for (const note of data.notes) {
       if (note.draft) continue; // a new note nothing was written in yet: no file until there is
+      if (onlyNoteId && note.id !== onlyNoteId) continue; // another window looks after the others
       let file = note.file;
       if (!file || needsRename(note)) {
         onDisk ??= new Set((await io.listNoteFiles(dir())).map((f) => lc(f.name)));
@@ -165,6 +186,7 @@ export function createStore(io = storage) {
       const title = note.title; // the title this file is named after, even if it changes while writing
       if (before && lc(before.file) === lc(file)) await keepOtherVersion(note, file);
       modified.set(lc(file), await io.writeNoteFile(dir(), file, text));
+      wrote = true;
       // The old file is removed only once the new one exists, and only if no note uses that name now.
       if (before?.file && lc(before.file) !== lc(file) && !claimed.has(lc(before.file))) {
         await io.deleteNoteFile(dir(), before.file);
@@ -175,12 +197,14 @@ export function createStore(io = storage) {
       note.fileTitle = title;
     }
     for (const [id, { file }] of written) {
-      if (alive.has(id)) continue;
+      if (alive.has(id) || (onlyNoteId && id !== onlyNoteId)) continue;
       written.delete(id);
       if (used.has(lc(file)) || claimed.has(lc(file))) continue; // another note took that name
       await io.deleteNoteFile(dir(), file);
       modified.delete(lc(file));
+      wrote = true;
     }
+    return wrote;
   }
 
   /**
@@ -276,11 +300,31 @@ export function createStore(io = storage) {
   async function writeToFolder() {
     if (!folder || status === 'needs-permission') return;
     setStatus('saving');
+    let wrote = false;
     try {
       const json = tasksJson(data);
       if (json !== lastTasksJson) {
         const onDisk = await io.folderModified(folder);
-        if (onDisk !== null && onDisk !== tasksModified) {
+        if (onDisk !== null && onDisk !== tasksModified && lastTasksJson && io.tasksWrittenMark() === onDisk) {
+          // Another TuDú window saved since this one read the file: keep both windows' changes.
+          const file = await io.readFolder(folder);
+          if (file) {
+            const base = JSON.parse(lastTasksJson);
+            useTasksFile(file);
+            const merged = normalizeData(mergeData(base, JSON.parse(json), JSON.parse(lastTasksJson)));
+            merged.notes = data.notes;
+            data = merged;
+            const mergedJson = tasksJson(data);
+            io.writeLocal(JSON.parse(mergedJson));
+            if (mergedJson !== lastTasksJson) {
+              tasksModified = await io.writeFolder(folder, JSON.parse(mergedJson));
+              io.markTasksWritten(tasksModified);
+              lastTasksJson = mergedJson;
+              wrote = true;
+            }
+            emit('data');
+          }
+        } else if (onDisk !== null && onDisk !== tasksModified) {
           // Another app changed todos.json since TuDú read it: its version wins, TuDú's is kept aside.
           const file = await io.readFolder(folder);
           if (file) {
@@ -291,14 +335,17 @@ export function createStore(io = storage) {
           }
         } else {
           tasksModified = await io.writeFolder(folder, JSON.parse(json));
+          io.markTasksWritten(tasksModified);
           lastTasksJson = json;
+          wrote = true;
         }
       }
-      if (notesInFolder) await writeNotes();
+      if (notesInFolder && (await writeNotes())) wrote = true;
       setStatus('connected');
     } catch (error) {
       setStatus('error', error?.message ?? 'Could not save');
     }
+    if (wrote) emit('written');
   }
 
   function scheduleSave() {
@@ -352,10 +399,34 @@ export function createStore(io = storage) {
       return notesInFolder;
     },
 
-    /** @param {(reason: 'data' | 'status') => void} fn */
+    /** @param {(reason: StoreEvent, detail?: string) => void} fn */
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
+    },
+
+    /**
+     * In a note's own window: write only this note's file (and todos.json). The main window looks
+     * after the other notes, so this window never rewrites them from an older copy.
+     * @param {string} noteId
+     */
+    limitNotesTo(noteId) {
+      onlyNoteId = noteId;
+    },
+
+    /**
+     * Drops a note from memory without touching its file (its file is already gone: another window
+     * or app deleted it). Nothing is written.
+     * @param {string} noteId
+     */
+    forgetNote(noteId) {
+      const index = data.notes.findIndex((n) => n.id === noteId);
+      if (index < 0) return;
+      const [note] = data.notes.splice(index, 1);
+      written.delete(noteId);
+      if (note.file) modified.delete(lc(note.file));
+      reportedGone.delete(noteId);
+      emit('data');
     },
 
     /**
@@ -576,7 +647,16 @@ export function createStore(io = storage) {
           written.set(note.id, { file: name, text: saved });
           changed = true;
         }
+        let gone = '';
         for (const note of [...data.notes]) {
+          if (note.id === openNoteId && note.file && written.has(note.id)) {
+            // The open note's file was deleted elsewhere: kept here, and said once.
+            if (names.has(lc(note.file))) reportedGone.delete(note.id);
+            else if (!reportedGone.has(note.id)) {
+              reportedGone.add(note.id);
+              gone = note.id;
+            }
+          }
           if (!note.file || names.has(lc(note.file)) || note.id === openNoteId || !written.has(note.id)) continue;
           data.notes.splice(data.notes.indexOf(note), 1);
           written.delete(note.id);
@@ -586,6 +666,7 @@ export function createStore(io = storage) {
         if (JSON.stringify(data.fields) !== fieldsBefore) scheduleSave();
         if (changed) emit('data');
         if (changed && reloaded && data.notes.some((n) => n.id === reloaded)) emit('reloaded', reloaded);
+        if (gone) emit('deleted', gone);
       });
     },
 

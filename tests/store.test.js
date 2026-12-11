@@ -124,6 +124,9 @@ async function connected(folder, { localNotes = [], permission = async () => tru
     hasPermission: permission,
     getLocalAttachment: async () => null,
     listLocalAttachments: async () => new Set(),
+    // Windows of one browser share this record (localStorage in the app).
+    markTasksWritten: (modified) => (folder.tasksWritten = modified),
+    tasksWrittenMark: () => folder.tasksWritten ?? null,
   };
   const store = createStore(io);
   await store.init();
@@ -316,9 +319,10 @@ test('Reconnect, once the browser allows it, saves to the folder again', async (
 // ---- Other apps changing the same files (e.g. the MCP server) ---------------------
 
 /** Records 'conflict' and 'reloaded' events. */
-function events(store) {
+/** What the store said, but saving status, data changes and (unless asked) files written. */
+function events(store, { written = false } = {}) {
   const list = [];
-  store.subscribe((reason, detail) => reason !== 'status' && reason !== 'data' && list.push([reason, detail]));
+  store.subscribe((reason, detail) => !['status', 'data', ...(written ? [] : ['written'])].includes(reason) && list.push([reason, detail]));
   return list;
 }
 const backups = (folder) => storage.listBackups(folder);
@@ -420,4 +424,86 @@ test('the MCP connector: created only when asked, then kept identical to the app
   assert.equal(await folder.read('tudu-mcp.mjs'), 'v2');
   const locked = await connected(folder, { permission: async () => false });
   assert.equal(await locked.putFolderFile('tudu-mcp.mjs', text('v3'), { create: true }), 'no-folder');
+});
+
+// ---- Two TuDú windows on one folder (a note open in its own window) --------------------------
+
+test('two TuDú windows: a task made in one and a task added in the other are both kept', async () => {
+  const folder = new FakeDir();
+  const main = await connected(folder);
+  main.update((data) => addTask(data, { title: 'Base' }));
+  await main.settled();
+  const noteWindow = await connected(folder);
+  const seen = [...[main, noteWindow].map(events)];
+  main.update((data) => addTask(data, { title: 'Typed in the main window' })); // not saved yet…
+  noteWindow.update((data) => addTask(data, { title: 'Made from the note' }));
+  await noteWindow.settled(); // …when the note window saves
+  await main.settled();
+  const titles = JSON.parse(await folder.read('todos.json')).tasks.map((t) => t.title);
+  assert.deepEqual(titles.sort(), ['Base', 'Made from the note', 'Typed in the main window']);
+  assert.deepEqual(main.data.tasks.map((t) => t.title).sort(), titles);
+  assert.deepEqual(await backups(folder), []);
+  assert.deepEqual(seen.flat().filter(([r]) => r === 'conflict'), []);
+  // The other window picks it up when it looks again, without writing anything back.
+  await noteWindow.refreshFromFolder(null);
+  assert.deepEqual(noteWindow.data.tasks.map((t) => t.title).sort(), titles);
+});
+
+test('a change from another app is still the file-wins case, even with two windows open', async () => {
+  const folder = new FakeDir();
+  const main = await connected(folder);
+  main.update((data) => addTask(data, { title: 'Base' }));
+  await main.settled();
+  const json = JSON.parse(await folder.read('todos.json'));
+  json.tasks[0].title = 'Renamed by the assistant';
+  await folder.write('todos.json', JSON.stringify(json));
+  main.update((data) => addTask(data, { title: 'Typed in TuDú' }));
+  await main.settled();
+  assert.deepEqual(main.data.tasks.map((t) => t.title), ['Renamed by the assistant']);
+  assert.equal((await backups(folder)).length, 1);
+});
+
+test('a note window writes only its own note’s file', async () => {
+  const folder = new FakeDir();
+  await folder.write('notes/A.md', note('a1', 'A', 'First'));
+  await folder.write('notes/B.md', note('b1', 'B', 'Second'));
+  const noteWindow = await connected(folder);
+  noteWindow.limitNotesTo('a1');
+  const before = await folder.read('notes/B.md');
+  noteWindow.update((data) => {
+    for (const n of data.notes) n.body = `${n.body.trim()} edited`;
+  });
+  noteWindow.update((data) => removeNote(data, 'b1')); // even a delete of another note is left to the main window
+  await noteWindow.settled();
+  assert.match(await folder.read('notes/A.md'), /First edited/);
+  assert.equal(await folder.read('notes/B.md'), before);
+});
+
+test('saving says files were written, so other windows look again', async () => {
+  const folder = new FakeDir();
+  const store = await connected(folder);
+  const seen = events(store, { written: true });
+  store.update((data) => addTask(data, { title: 'One' }));
+  await store.settled();
+  assert.deepEqual(seen, [['written', undefined]]);
+  await store.refreshFromFolder(null); // reading, and a save with nothing new, say nothing
+  await store.settled();
+  assert.equal(seen.length, 1);
+});
+
+test('the open note deleted elsewhere is reported once and kept; forgetNote drops it without writing', async () => {
+  const folder = new FakeDir();
+  await folder.write('notes/A.md', note('a1', 'A', 'First'));
+  const store = await connected(folder);
+  const seen = events(store);
+  await folder.remove('notes/A.md');
+  await store.rescanNotes('a1');
+  await store.rescanNotes('a1');
+  assert.deepEqual(seen, [['deleted', 'a1']]);
+  assert.equal(store.data.notes.length, 1);
+  store.forgetNote('a1');
+  store.update(() => {});
+  await store.settled();
+  assert.deepEqual(store.data.notes, []);
+  assert.deepEqual(await folder.list(), []);
 });
