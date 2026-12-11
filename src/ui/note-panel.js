@@ -254,6 +254,66 @@ const saveTextHeight = (noteId, px) => {
     // storage blocked: the height lasts while the note is open
   }
 };
+/**
+ * Collapsed sections: which headings of each note are folded, by heading text. A view setting of
+ * this browser, like the height (the file doesn't change).
+ */
+const FOLDS_KEY = 'simple-todo:note-folded-sections';
+/** @returns {Record<string, string[]>} */
+const readFolds = () => {
+  try {
+    const all = JSON.parse(localStorage.getItem(FOLDS_KEY) ?? '{}');
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+};
+/** @param {string} noteId @returns {string[]} */
+const foldedSections = (noteId) => {
+  const list = readFolds()[noteId];
+  return Array.isArray(list) ? list.filter((t) => typeof t === 'string') : [];
+};
+/** @param {string} noteId @param {string[]} headings */
+const saveFoldedSections = (noteId, headings) => {
+  const all = readFolds();
+  delete all[noteId];
+  if (headings.length) all[noteId] = headings;
+  const ids = Object.keys(all);
+  for (const id of ids.slice(0, Math.max(0, ids.length - MAX_REMEMBERED))) delete all[id];
+  try {
+    localStorage.setItem(FOLDS_KEY, JSON.stringify(all));
+  } catch {
+    // storage blocked: the sections stay folded while the note is open
+  }
+};
+
+/**
+ * Text size of every note in this browser (Apple Notes' ⇧⌘. and ⇧⌘,): 80–160 %, in steps of 10.
+ * Other windows follow through the storage event.
+ */
+const ZOOM_KEY = 'simple-todo:note-zoom';
+const readZoom = () => {
+  try {
+    const z = Number(localStorage.getItem(ZOOM_KEY));
+    return Number.isFinite(z) && z >= 80 && z <= 160 ? z : 100;
+  } catch {
+    return 100;
+  }
+};
+const applyZoom = () => document.documentElement.style.setProperty('--note-zoom', String(readZoom() / 100));
+/** @param {-1 | 0 | 1} step */
+function setNoteZoom(step) {
+  const z = step === 0 ? 100 : Math.min(160, Math.max(80, readZoom() + step * 10));
+  try {
+    localStorage.setItem(ZOOM_KEY, String(z));
+  } catch {
+    // storage blocked: the size lasts until the page reloads
+  }
+  document.documentElement.style.setProperty('--note-zoom', String(z / 100));
+}
+applyZoom();
+window.addEventListener('storage', (e) => e.key === ZOOM_KEY && applyZoom());
+
 /** @param {HTMLElement} root @param {number | null} px */
 function applyTextHeight(root, px) {
   if (px == null) root.style.removeProperty('--note-text-h');
@@ -610,7 +670,10 @@ function mountEditor(state, note, ctx, focusBody) {
         element: host,
         title: note.title,
         markdown: note.body,
-        placeholder: 'Write here. Type # for a heading, #word for a project, @name for an owner, - [ ] for a checklist.',
+        placeholder: 'Write here. Aa for styles, #word for a project, @name for an owner, - [ ] for a checklist.',
+        folded: foldedSections(noteId),
+        onFold: (headings) => saveFoldedSections(noteId, headings),
+        onZoom: (step) => setNoteZoom(step),
         onChange: ({ title, body }) => {
           // The header shows the title as it's typed (the panel doesn't rebuild while typing).
           const text = state.parts.head.querySelector('.note-open-title-text');
@@ -669,7 +732,7 @@ function mountEditor(state, note, ctx, focusBody) {
     });
 }
 
-/** The formatting toolbar. Buttons show whether the format is on where the cursor is. */
+/** The formatting toolbar, as in Apple Notes: Aa (text styles), Checklist, Table, Link, Image. */
 function toolbar(api, noteId, ctx) {
   const button = (name, label, content, shortcut) =>
     h(
@@ -697,22 +760,41 @@ function toolbar(api, noteId, ctx) {
       e.target.value = '';
     },
   });
+  const menuKey = `note-aa-${noteId}`;
+  const aa = h(
+    'button',
+    {
+      type: 'button',
+      class: 'tool-btn tool-aa',
+      'aria-label': 'Text styles',
+      'data-tip': 'Text styles: title, headings, bold, lists…',
+      ...menuButtonAttrs(menuKey),
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => openStylesMenu(aa, menuKey, api),
+    },
+    h('span', { 'aria-hidden': 'true' }, 'Aa'),
+  );
+  const tableKey = `note-table-${noteId}`;
+  const table = h(
+    'button',
+    {
+      type: 'button',
+      class: 'tool-btn',
+      'aria-label': 'Table',
+      'data-tip': 'Table (⌥⌘T)',
+      dataset: { popover: tableKey },
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => (api.isActive('table') ? openTableMenu(table, tableKey, api) : api.run('table')),
+    },
+    icon('table', 16),
+  );
   const bar = h(
     'div',
     { class: 'note-toolbar', role: 'toolbar', 'aria-label': 'Formatting' },
-    button('heading', 'Heading', h('span', { class: 'tool-text', 'aria-hidden': 'true' }, 'H1')),
-    button('subheading', 'Subheading', h('span', { class: 'tool-text', 'aria-hidden': 'true' }, 'H2')),
-    h('span', { class: 'tool-sep', 'aria-hidden': 'true' }),
-    button('bold', 'Bold', h('b', { 'aria-hidden': 'true' }, 'B'), '⌘B'),
-    button('italic', 'Italic', h('i', { 'aria-hidden': 'true' }, 'I'), '⌘I'),
-    button('strike', 'Strikethrough', h('s', { 'aria-hidden': 'true' }, 'S'), '⌘⇧S'),
+    aa,
+    button('check', 'Checklist', icon('checklist', 16), '⇧⌘L'),
+    table,
     button('link', 'Link', icon('link', 16), '⌘K'),
-    h('span', { class: 'tool-sep', 'aria-hidden': 'true' }),
-    button('bullet', 'Bulleted list', icon('bullet', 16)),
-    button('ordered', 'Numbered list', icon('numbered', 16)),
-    button('check', 'Checklist', icon('checklist', 16)),
-    button('quote', 'Quote', icon('quote', 16)),
-    h('span', { class: 'tool-sep', 'aria-hidden': 'true' }),
     h(
       'button',
       { type: 'button', class: 'tool-btn', 'aria-label': 'Add image', 'data-tip': 'Add image (or paste / drop one)', onmousedown: (e) => e.preventDefault(), onclick: () => fileInput.click() },
@@ -721,11 +803,168 @@ function toolbar(api, noteId, ctx) {
     makeTaskButton(api, noteId, ctx),
     fileInput,
   );
-  const refresh = () => bar.querySelectorAll('[data-cmd]').forEach((b) => b.setAttribute('aria-pressed', String(api.isActive(/** @type {HTMLElement} */ (b).dataset.cmd))));
+  const refresh = () => {
+    bar.querySelectorAll('[data-cmd]').forEach((b) => b.setAttribute('aria-pressed', String(api.isActive(/** @type {HTMLElement} */ (b).dataset.cmd))));
+    // In a table the button opens the table's menu (rows, columns, delete).
+    const inTable = api.isActive('table');
+    table.setAttribute('aria-label', inTable ? 'Table options' : 'Table');
+    table.dataset.tip = inTable ? 'Table: add or delete rows and columns' : 'Table (⌥⌘T)';
+    if (inTable) table.setAttribute('aria-haspopup', 'true');
+    else table.removeAttribute('aria-haspopup');
+    refreshMenu(api);
+  };
   api.onState(refresh);
   refresh();
   rovingFocus(bar);
   return bar;
+}
+
+/** The Aa menu's contents, by group. [command, label, shortcut, content?] */
+const STYLE_ITEMS = [
+  ['title', 'Title', '⇧⌘T'],
+  ['heading', 'Heading', '⇧⌘H'],
+  ['subheading', 'Subheading', '⇧⌘J'],
+  ['body', 'Body', '⇧⌘B'],
+  ['mono', 'Monostyled', '⇧⌘M'],
+];
+const TEXT_ITEMS = [
+  ['bold', 'Bold', '⌘B', () => h('b', null, 'B')],
+  ['italic', 'Italic', '⌘I', () => h('i', null, 'I')],
+  ['underline', 'Underline', '⌘U', () => h('u', null, 'U')],
+  ['strike', 'Strikethrough', '⇧⌘X', () => h('s', null, 'S')],
+  ['highlight', 'Highlight', '⇧⌘E', () => h('mark', { class: 'note-highlight' }, 'H')],
+];
+const LIST_ITEMS = [
+  ['bullet', 'Bulleted list', '⇧⌘7', () => icon('bullet', 16)],
+  ['dashed', 'Dashed list', '⇧⌘8', () => icon('dashed', 16)],
+  ['ordered', 'Numbered list', '⇧⌘9', () => icon('numbered', 16)],
+  ['quote', 'Block quote', '⌘\'', () => icon('quote', 16)],
+  ['outdent', 'Decrease indent', '⌘[', () => icon('outdent', 16)],
+  ['indent', 'Increase indent', '⌘]', () => icon('indent', 16)],
+];
+const MORE_ITEMS = [
+  ['fold', 'Collapse section', ''],
+  ['expandAll', 'Expand all sections', ''],
+  ['checkAll', 'Check all', '⌘-click a box'],
+  ['uncheckAll', 'Uncheck all', ''],
+];
+
+/** The menu open for the toolbar, updated as the cursor moves and styles change. */
+let stylesMenu = /** @type {{ el: HTMLElement, api: any } | null} */ (null);
+
+function refreshMenu(api) {
+  if (stylesMenu?.api === api && stylesMenu.el.isConnected) paintMenu(stylesMenu.el, api);
+}
+
+/** Shows which styles are on at the cursor, and disables what can't apply there. */
+function paintMenu(menu, api) {
+  menu.querySelectorAll('[data-cmd]').forEach((b) => {
+    const name = /** @type {HTMLElement} */ (b).dataset.cmd;
+    if (b.getAttribute('role') !== 'menuitem') b.setAttribute('aria-checked', String(api.isActive(name)));
+    /** @type {HTMLButtonElement} */ (b).disabled = !api.isEnabled(name);
+    const check = b.querySelector('.menu-check');
+    if (check) fill(check, api.isActive(name) ? icon('check', 14) : null);
+  });
+  const fold = menu.querySelector('[data-cmd="fold"] .menu-label');
+  if (fold) fold.textContent = api.isActive('folded') ? 'Expand section' : 'Collapse section';
+}
+
+/**
+ * Aa: Apple Notes' text styles. It stays open while styles are applied (they apply to the text
+ * selected before it opened, which stays tinted); Esc or a click outside closes it.
+ */
+function openStylesMenu(anchor, key, api) {
+  const run = (name) => {
+    api.run(name, { focus: false });
+    refreshMenu(api);
+  };
+  const item = (role, [name, label, shortcut, content], withText) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        role,
+        class: withText ? 'aa-item' : 'aa-tile',
+        dataset: { cmd: name },
+        'aria-label': withText ? null : label,
+        title: withText ? null : shortcut ? `${label} (${shortcut})` : label,
+        onmousedown: (e) => e.preventDefault(),
+        onclick: () => run(name),
+      },
+      withText ? h('span', { class: 'menu-check' }) : null,
+      withText ? h('span', { class: `menu-label aa-${name}` }, label) : h('span', { 'aria-hidden': 'true', class: 'aa-tile-face' }, content()),
+      withText && shortcut ? h('span', { class: 'menu-key', 'aria-hidden': 'true' }, shortcut) : null,
+    );
+  const group = (label, cls, children) => h('div', { role: 'group', 'aria-label': label, class: cls }, children);
+  const menu = h(
+    'div',
+    { class: 'aa-menu', role: 'menu', 'aria-label': 'Text styles' },
+    group('Paragraph style', 'aa-styles', STYLE_ITEMS.map((i) => item('menuitemradio', i, true))),
+    group('Text style', 'aa-row', TEXT_ITEMS.map((i) => item('menuitemcheckbox', i, false))),
+    group('Lists and indent', 'aa-row', LIST_ITEMS.map((i) => item(i[0] === 'outdent' || i[0] === 'indent' ? 'menuitem' : 'menuitemcheckbox', i, false))),
+    group('Sections and checklists', 'aa-more', MORE_ITEMS.map((i) => item('menuitem', i, true))),
+  );
+  stylesMenu = { el: menu, api };
+  // Painted before it opens, so focus starts on the current paragraph style.
+  paintMenu(menu, api);
+  openPopover(anchor, key, [menu]);
+  /** @type {HTMLElement | null} */ (menu.querySelector('[role="menuitemradio"][aria-checked="true"]'))?.focus();
+  // Closed (Esc, a click outside): back to the text, unless the click put focus somewhere else
+  // (the browser may hand focus back to the Aa button: that counts as coming back too).
+  const pop = /** @type {HTMLElement} */ (document.getElementById('popover'));
+  const onToggle = (event) => {
+    if (/** @type {ToggleEvent} */ (event).newState !== 'closed') return;
+    pop.removeEventListener('toggle', onToggle);
+    if (stylesMenu?.el === menu) stylesMenu = null;
+    requestAnimationFrame(() => {
+      // (Not when another menu took its place.)
+      if (pop.matches(':popover-open')) return;
+      const active = document.activeElement;
+      if (active === document.body || active === anchor || pop.contains(active)) api.focus();
+    });
+  };
+  pop.addEventListener('toggle', onToggle);
+}
+
+/** With the cursor in a table, the Table button opens this. */
+function openTableMenu(anchor, key, api) {
+  const items = [
+    ['rowAbove', 'Add row above', '⌥⌘↑'],
+    ['rowBelow', 'Add row below', '⌥⌘↓'],
+    ['columnLeft', 'Add column left', '⌥⌘←'],
+    ['columnRight', 'Add column right', '⌥⌘→'],
+    ['deleteRow', 'Delete row', ''],
+    ['deleteColumn', 'Delete column', ''],
+    ['deleteTable', 'Delete table', ''],
+  ];
+  openPopover(anchor, key, [
+    h('p', { class: 'popover-title' }, 'Table'),
+    h(
+      'ul',
+      { class: 'menu', role: 'menu', 'aria-label': 'Table' },
+      items.map(([name, label, shortcut]) =>
+        h(
+          'li',
+          { role: 'none' },
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'menuitem',
+              class: name.startsWith('delete') ? 'menu-danger' : null,
+              onmousedown: (e) => e.preventDefault(),
+              onclick: () => {
+                closePopover();
+                api.run(name);
+              },
+            },
+            h('span', { class: 'menu-label' }, label),
+            shortcut ? h('span', { class: 'menu-key', 'aria-hidden': 'true' }, shortcut) : null,
+          ),
+        ),
+      ),
+    ),
+  ]);
 }
 
 /**

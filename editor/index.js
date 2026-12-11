@@ -8,17 +8,19 @@
 //   - Text is saved with as little escaping as possible: file_name, Q&A and emails stay as typed.
 //   - #word and @word are tags (Obsidian-style); "# " at the start of a line is a heading.
 
-import { Editor, Extension, InputRule, Node, getTextBetween, getTextSerializersFromSchema } from '@tiptap/core';
+import { Editor, Extension, InputRule, Mark, Node, getTextBetween, getTextSerializersFromSchema, markInputRule, wrappingInputRule } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { BulletList, ListItem, TaskItem, TaskList } from '@tiptap/extension-list';
 import Paragraph from '@tiptap/extension-paragraph';
 import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
-import { DOMSerializer } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { DOMSerializer, Fragment } from '@tiptap/pm/model';
+import { AllSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { canJoin } from '@tiptap/pm/transform';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion from '@tiptap/suggestion';
 
@@ -107,6 +109,8 @@ const RawInline = Node.create({
     level: 'inline',
     start: (src) => src.search(/\[[[^!]|<\/?[a-zA-Z]/),
     tokenize: (src) => {
+      // <u>…</u> is underline, which the editor supports (Apple Notes' ⌘U).
+      if (/^<u>/i.test(src) && /<\/u>/i.test(src)) return undefined;
       const m = RAW_INLINE_RE.exec(src);
       return m ? { type: 'rawInline', raw: m[0], text: m[0] } : undefined;
     },
@@ -142,6 +146,8 @@ const RawBlock = Node.create({
 function minimalEscape(text) {
   return text
     .replace(/[\\`*[\]~]/g, '\\$&')
+    // "==word==" typed as text mustn't read back as a highlight.
+    .replace(/==(?=[^\s=])/g, '\\==')
     .replace(/(^|[^\p{L}\p{N}])_|_(?=$|[^\p{L}\p{N}])/gu, (m) => m.replace('_', '\\_'))
     .replace(/&(?=#?\w+;)/g, '&amp;')
     .replace(/<(?=[a-zA-Z/!?])/g, '&lt;');
@@ -197,6 +203,210 @@ const BulletToCheckbox = Extension.create({
       }),
     ];
   },
+});
+
+// ---- Apple Notes styles ------------------------------------------------------------
+// Each one is saved in a Markdown form Obsidian also reads (docs/specs/apple-notes-editing.md).
+
+/** "==text==": opening == right before a non-space, closing == right after one. */
+const HIGHLIGHT_RE = /^==(?=[^\s=])([^\n]*?[^\s\\=])==(?!=)/;
+
+/** Highlight, saved as ==text== (Obsidian's highlight). One color. */
+const Highlight = Mark.create({
+  name: 'highlight',
+  parseHTML: () => [{ tag: 'mark' }],
+  renderHTML: () => ['mark', { class: 'note-highlight' }, 0],
+  addInputRules() {
+    return [markInputRule({ find: /(?:^|\s)(==(?!\s)([^=\n]+?)(?<!\s)==)$/, type: this.type })];
+  },
+  markdownTokenizer: {
+    name: 'highlight',
+    level: 'inline',
+    start: (src) => src.indexOf('=='),
+    tokenize: (src, _tokens, lexer) => {
+      const m = HIGHLIGHT_RE.exec(src);
+      return m ? { type: 'highlight', raw: m[0], text: m[1], tokens: lexer.inlineTokens(m[1]) } : undefined;
+    },
+  },
+  parseMarkdown: (token, helpers) => helpers.applyMark('highlight', helpers.parseInline(token.tokens ?? [])),
+  renderMarkdown: (node, h) => `==${h.renderChildren(node)}==`,
+});
+
+/**
+ * Two plain list types, like Apple Notes: "* " bulleted (•) and "- " dashed (–). The marker is the
+ * list's attribute and the file keeps it, so Obsidian shows the same list.
+ */
+const MarkedBulletList = BulletList.extend({
+  addAttributes() {
+    return {
+      marker: {
+        // Pasted lists from web pages and other apps are bullets.
+        default: '*',
+        parseHTML: (el) => (el.getAttribute('data-marker') === '-' ? '-' : '*'),
+        renderHTML: (attrs) => ({ 'data-marker': attrs.marker }),
+      },
+    };
+  },
+  parseMarkdown: (token, helpers) => {
+    if (token.type !== 'list' || token.ordered) return [];
+    const marker = /^\s*([-+*])/.exec(token.raw ?? '')?.[1] === '*' ? '*' : '-';
+    return { type: 'bulletList', attrs: { marker }, content: token.items ? helpers.parseChildren(token.items) : [] };
+  },
+  // Apple's ⇧⌘7 / ⇧⌘8 are set in AppleKeys.
+  addKeyboardShortcuts: () => ({}),
+  addInputRules() {
+    const markerOf = (match) => (match[1] === '*' ? '*' : '-');
+    return [
+      wrappingInputRule({
+        find: /^\s*([-+*])\s$/,
+        type: this.type,
+        getAttributes: (match) => ({ marker: markerOf(match) }),
+        // A dashed list right after a bulleted one stays its own list (and the other way round).
+        joinPredicate: (match, node) => node.attrs.marker === markerOf(match),
+      }),
+    ];
+  },
+});
+
+/** A bulleted list's items are written "* ", a dashed list's "- ". */
+const MarkedListItem = ListItem.extend({
+  renderMarkdown(node, h, ctx) {
+    const out = this.parent?.(node, h, ctx) ?? '';
+    return ctx?.parentType === 'bulletList' && ctx?.meta?.parentAttrs?.marker === '*' ? out.replace(/^- /, '* ') : out;
+  },
+});
+
+// ---- Collapsible sections -----------------------------------------------------------
+// A heading folds everything under it up to the next heading of its level or higher. Nothing is
+// written to the file: which sections are folded is remembered by the app, by heading text.
+
+const foldKey = new PluginKey('fold');
+
+/** The body's top-level headings, with where their section ends. */
+function sections(doc) {
+  /** @type {{ node: any, pos: number }[]} */
+  const tops = [];
+  doc.forEach((node, pos) => tops.push({ node, pos }));
+  /** @type {{ pos: number, level: number, from: number, end: number, text: string }[]} */
+  const out = [];
+  tops.forEach(({ node, pos }, i) => {
+    if (node.type.name !== 'heading') return;
+    const level = node.attrs.level;
+    const next = tops.slice(i + 1).find((t) => t.node.type.name === 'heading' && t.node.attrs.level <= level);
+    out.push({ pos, level, from: pos + node.nodeSize, end: next ? next.pos : doc.content.size, text: node.textContent });
+  });
+  return out;
+}
+
+/** The section the cursor is in: its heading, or the nearest heading above it. */
+function sectionAt(doc, pos) {
+  const all = sections(doc);
+  return all.filter((s) => s.pos <= pos && pos <= s.end).at(-1) ?? null;
+}
+
+/** @param {(texts: string[]) => void} onFold */
+function foldPlugin(onFold) {
+  const chevron = (folded) => (view, getPos) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'note-fold';
+    button.contentEditable = 'false';
+    button.tabIndex = -1; // keyboard: Aa › Collapse section
+    button.setAttribute('aria-label', folded ? 'Expand section' : 'Collapse section');
+    button.setAttribute('aria-expanded', String(!folded));
+    button.title = folded ? 'Expand section' : 'Collapse section';
+    button.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+    button.addEventListener('mousedown', (e) => e.preventDefault());
+    button.addEventListener('click', (e) => {
+      e.preventDefault();
+      const pos = getPos();
+      if (typeof pos === 'number') view.dispatch(view.state.tr.setMeta(foldKey, { toggle: pos - 1 }));
+    });
+    return button;
+  };
+  return new Plugin({
+    key: foldKey,
+    state: {
+      init: () => /** @type {number[]} */ ([]),
+      apply(tr, folded, _old, state) {
+        const meta = tr.getMeta(foldKey);
+        let next = folded.map((pos) => tr.mapping.map(pos)).filter((pos) => state.doc.nodeAt(pos)?.type.name === 'heading');
+        if (meta?.texts) {
+          const wanted = [...meta.texts];
+          next = sections(state.doc)
+            .filter((s) => {
+              const i = wanted.indexOf(s.text);
+              return i >= 0 && wanted.splice(i, 1);
+            })
+            .map((s) => s.pos);
+        }
+        if (meta?.toggle != null) next = next.includes(meta.toggle) ? next.filter((p) => p !== meta.toggle) : [...next, meta.toggle];
+        if (meta?.expandAll) next = [];
+        // The cursor never sits in hidden text: moving into a folded section opens it.
+        const { selection } = state;
+        if (!(selection instanceof AllSelection) && next.length) {
+          const all = sections(state.doc);
+          next = next.filter((pos) => {
+            const s = all.find((x) => x.pos === pos);
+            return !s || !(selection.head > s.from && selection.head <= s.end);
+          });
+        }
+        return next.length === folded.length && next.every((p, i) => p === folded[i]) ? folded : next;
+      },
+    },
+    view: () => ({
+      update(view, prev) {
+        const now = foldKey.getState(view.state);
+        if (now === foldKey.getState(prev)) return;
+        const texts = sections(view.state.doc).filter((s) => now.includes(s.pos)).map((s) => s.text);
+        onFold(texts);
+      },
+    }),
+    props: {
+      decorations(state) {
+        const folded = foldKey.getState(state);
+        /** @type {Decoration[]} */
+        const decos = [];
+        for (const s of sections(state.doc)) {
+          const isFolded = folded.includes(s.pos);
+          decos.push(Decoration.widget(s.pos + 1, chevron(isFolded), { side: -1, key: `fold-${isFolded}`, ignoreSelection: true }));
+          if (!isFolded) continue;
+          decos.push(Decoration.node(s.pos, s.from, { class: 'is-folded' }));
+          state.doc.nodesBetween(s.from, s.end, (node, pos) => {
+            if (pos >= s.from && pos < s.end) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'note-folded' }));
+            return false;
+          });
+        }
+        return DecorationSet.create(state.doc, decos);
+      },
+    },
+  });
+}
+
+/**
+ * While focus is in the Aa menu, the text that was selected stays tinted, so it's clear what a
+ * style will apply to (the browser hides an unfocused selection).
+ */
+const blurKey = new PluginKey('blurSelection');
+const BlurSelection = Extension.create({
+  name: 'blurSelection',
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      key: blurKey,
+      state: { init: () => false, apply: (tr, focused) => tr.getMeta(blurKey) ?? focused },
+      props: {
+        handleDOMEvents: {
+          focus: (view) => (view.dispatch(view.state.tr.setMeta(blurKey, true)), false),
+          blur: (view) => (view.isDestroyed || view.dispatch(view.state.tr.setMeta(blurKey, false)), false),
+        },
+        decorations(state) {
+          const { from, to, empty } = state.selection;
+          if (blurKey.getState(state) || empty || state.selection instanceof AllSelection) return null;
+          return DecorationSet.create(state.doc, [Decoration.inline(from, to, { class: 'note-blur-selection' })]);
+        },
+      },
+    }),
+  ],
 });
 
 // ---- Copying ---------------------------------------------------------------------
@@ -433,7 +643,12 @@ function suggestionPopup(editorDom) {
  *   saveImages: (files: File[]) => Promise<string[]>,
  *   askLink: (current: string) => string | null,
  *   onEscape?: () => void,
+ *   folded?: string[],
+ *   onFold?: (headings: string[]) => void,
+ *   onZoom?: (step: -1 | 0 | 1) => void,
  * }} options
+ *   folded / onFold: the headings whose sections are collapsed (a view setting the app keeps);
+ *   onZoom: ⇧⌘. bigger, ⇧⌘, smaller, ⇧⌘0 default text size.
  */
 export function createNoteEditor(options) {
   let changeTimer = 0;
@@ -468,10 +683,60 @@ export function createNoteEditor(options) {
     },
   });
 
-  const linkShortcut = Extension.create({
-    name: 'linkShortcut',
-    addKeyboardShortcuts: () => ({ 'Mod-k': () => (api.run('link'), true) }),
+  /** A shortcut that runs a command; `when` limits it to where it applies (else the key goes on). */
+  const key = (name, when) => () => (when && !when() ? false : (api.run(name), true));
+  const inTable = () => editor.isActive('table');
+  // Apple Notes' shortcuts (docs/specs/apple-notes-editing.md). Ahead of Tiptap's own, some of
+  // which use the same keys for other things (⇧⌘B was quote, ⇧⌘7 numbered, ⇧⌘9 checklist).
+  const appleKeys = Extension.create({
+    name: 'appleKeys',
+    priority: 1000,
+    addKeyboardShortcuts: () => ({
+      'Mod-k': key('link'),
+      'Mod-Shift-t': key('title'),
+      'Mod-Shift-h': key('heading'),
+      'Mod-Shift-j': key('subheading'),
+      'Mod-Shift-b': key('body'),
+      'Mod-Shift-m': key('mono'),
+      'Mod-Shift-7': key('bullet'),
+      'Mod-Shift-8': key('dashed'),
+      'Mod-Shift-9': key('ordered'),
+      'Mod-Shift-l': key('check'),
+      'Mod-Shift-u': key('toggleChecked', () => inList('taskList')),
+      "Mod-'": key('quote'),
+      'Mod-]': key('indent'),
+      'Mod-[': key('outdent'),
+      Tab: key('indent', () => !inTable() && canIndent()),
+      'Ctrl-Mod-ArrowUp': key('moveUp', () => !!itemAt()),
+      'Ctrl-Mod-ArrowDown': key('moveDown', () => !!itemAt()),
+      'Mod-l': key('divider'),
+      'Alt-Mod-t': key('table'),
+      'Alt-Mod-ArrowUp': key('rowAbove', inTable),
+      'Alt-Mod-ArrowDown': key('rowBelow', inTable),
+      'Alt-Mod-ArrowLeft': key('columnLeft', inTable),
+      'Alt-Mod-ArrowRight': key('columnRight', inTable),
+      'Mod-Shift-x': key('strike'),
+      'Mod-Shift-e': key('highlight'),
+      'Mod-Shift-.': () => (options.onZoom?.(1), true),
+      'Mod-Shift-,': () => (options.onZoom?.(-1), true),
+      'Mod-Shift-0': () => (options.onZoom?.(0), true),
+    }),
   });
+
+  // ⌘-click a checkbox: check the whole checklist, or uncheck it if it was all checked (Apple).
+  const checkAllOnCommandClick = (event) => {
+    const box = /** @type {HTMLElement} */ (event.target);
+    if (!(event.metaKey || event.ctrlKey) || !box.matches?.('ul[data-type="taskList"] > li input[type="checkbox"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const li = /** @type {HTMLElement} */ (box.closest('li'));
+    const pos = editor.view.posAtDOM(li, 0);
+    const list = checklistAround(editor.state.doc.resolve(pos));
+    if (!list) return;
+    let allChecked = true;
+    list.node.descendants((n) => void (n.type.name === 'taskItem' && !n.attrs.checked && (allChecked = false)));
+    setChecked(list, !allChecked);
+  };
 
   // ProseMirror swallows Escape, so a dialog around the editor would never close. While a #/@
   // suggestion is active, Escape is left to it (it closes the list and keeps the text).
@@ -503,7 +768,10 @@ export function createNoteEditor(options) {
     enableCoreExtensions: { clipboardTextSerializer: false },
     extensions: [
       // All six heading levels, so Obsidian's #### stay headings.
-      StarterKit.configure({ link: false, paragraph: false, document: false }),
+      StarterKit.configure({ link: false, paragraph: false, document: false, bulletList: false, listItem: false }),
+      MarkedBulletList,
+      MarkedListItem,
+      Highlight,
       NoteDocument,
       NoteTitle,
       SafeParagraph,
@@ -520,7 +788,9 @@ export function createNoteEditor(options) {
       BulletToCheckbox,
       NoteClipboard,
       tagSuggestions,
-      linkShortcut,
+      appleKeys,
+      Extension.create({ name: 'fold', addProseMirrorPlugins: () => [foldPlugin((texts) => options.onFold?.(texts))] }),
+      BlurSelection,
       escape,
       Placeholder.configure({
         showOnlyCurrent: false,
@@ -584,21 +854,210 @@ export function createNoteEditor(options) {
     },
     { emitUpdate: false },
   );
+  if (options.folded?.length) editor.view.dispatch(editor.state.tr.setMeta(foldKey, { texts: options.folded }).setMeta('addToHistory', false));
+  editor.view.dom.addEventListener('click', checkAllOnCommandClick, true);
   editor.on('update', () => {
     clearTimeout(changeTimer);
     changeTimer = setTimeout(emitChange, 250);
   });
 
+  // ---- Lists ----
+
+  const LISTS = ['bulletList', 'orderedList', 'taskList'];
+  /** The innermost list around a position (or of the given type). */
+  function listAround($pos, type) {
+    for (let d = $pos.depth; d > 0; d--) {
+      const node = $pos.node(d);
+      if (type ? node.type.name === type : LISTS.includes(node.type.name)) return { node, pos: $pos.before(d), depth: d };
+    }
+    return null;
+  }
+  /** The whole checklist around a position: the outermost one, nested items included. */
+  function checklistAround($pos) {
+    for (let d = 1; d <= $pos.depth; d++) if ($pos.node(d).type.name === 'taskList') return { node: $pos.node(d), pos: $pos.before(d), depth: d };
+    return null;
+  }
+  const inList = (type, marker) => {
+    const list = listAround(editor.state.selection.$from);
+    return !!list && list.node.type.name === type && (marker == null || list.node.attrs.marker === marker);
+  };
+  /** The list or checklist item the cursor is in. */
+  function itemAt() {
+    const { $from } = editor.state.selection;
+    for (let d = $from.depth; d > 0; d--) {
+      const name = $from.node(d).type.name;
+      if (name === 'listItem' || name === 'taskItem') return { node: $from.node(d), depth: d, $from };
+    }
+    return null;
+  }
+  const itemType = () => itemAt()?.node.type.name ?? 'listItem';
+  const canIndent = () => !!itemAt() && editor.can().sinkListItem(itemType());
+
+  /** Joins the bulleted/dashed list at the cursor with a neighbour of the same marker. */
+  function joinSameMarker(tr, marker) {
+    for (const side of ['before', 'after']) {
+      const list = listAround(tr.selection.$from, 'bulletList');
+      if (!list) return true;
+      const at = side === 'before' ? list.pos : list.pos + list.node.nodeSize;
+      const $at = tr.doc.resolve(at);
+      const other = side === 'before' ? $at.nodeBefore : $at.nodeAfter;
+      if (other?.type.name === 'bulletList' && other.attrs.marker === marker && canJoin(tr.doc, at)) tr.join(at);
+    }
+    return true;
+  }
+
+  /**
+   * Bulleted (*) or dashed (-): on, off, switched over from the other kind, or converted from a
+   * numbered list or checklist. Tiptap's toggle isn't used to turn it on: it joins the new list
+   * with any list next to it, whatever its marker.
+   */
+  function setBulletList(chain, marker) {
+    const list = listAround(editor.state.selection.$from);
+    if (list?.node.type.name === 'bulletList') {
+      if (list.node.attrs.marker === marker) return chain.toggleBulletList();
+      return chain.command(({ tr }) => (tr.setNodeAttribute(list.pos, 'marker', marker), joinSameMarker(tr, marker)));
+    }
+    if (!list) return chain.wrapInList('bulletList', { marker }).command(({ tr }) => joinSameMarker(tr, marker));
+    return chain.command(({ tr }) => {
+      const { schema } = editor;
+      const items = [];
+      list.node.forEach((item) => items.push(item.type.name === 'listItem' ? item : schema.nodes.listItem.create(null, item.content)));
+      const { from, to } = tr.selection;
+      // Same sizes (one wrapper per item), so the cursor stays where it was.
+      tr.replaceWith(list.pos, list.pos + list.node.nodeSize, schema.nodes.bulletList.create({ marker }, items));
+      tr.setSelection(TextSelection.create(tr.doc, from, to));
+      return joinSameMarker(tr, marker);
+    });
+  }
+
+  /** Indent, keeping a dashed list's sub-items dashed (ProseMirror would make them bullets). */
+  function indent(chain) {
+    const marker = listAround(editor.state.selection.$from)?.node.attrs.marker;
+    return chain
+      .sinkListItem(itemType())
+      .command(({ tr }) => {
+        const list = listAround(tr.selection.$from, 'bulletList');
+        if (marker && list && list.node.attrs.marker !== marker) tr.setNodeAttribute(list.pos, 'marker', marker);
+        return true;
+      });
+  }
+
+  /** ⌃⌘↑ / ⌃⌘↓: swaps the item (with what's nested in it) with the one above or below. */
+  function moveItem(dir) {
+    const item = itemAt();
+    if (!item) return;
+    const { node, depth, $from } = item;
+    const parent = $from.node(depth - 1);
+    const index = $from.index(depth - 1);
+    const sibling = parent.maybeChild(index + dir);
+    if (!sibling) return;
+    const start = $from.before(depth);
+    const { from, to } = editor.state.selection;
+    const tr = editor.state.tr;
+    if (dir < 0) tr.replaceWith(start - sibling.nodeSize, start + node.nodeSize, Fragment.fromArray([node, sibling]));
+    else tr.replaceWith(start, start + node.nodeSize + sibling.nodeSize, Fragment.fromArray([sibling, node]));
+    const shift = dir < 0 ? -sibling.nodeSize : sibling.nodeSize;
+    tr.setSelection(TextSelection.create(tr.doc, from + shift, to + shift));
+    editor.view.dispatch(tr.scrollIntoView());
+  }
+
+  /** Checks (or unchecks) every item of a checklist, nested ones included. */
+  function setChecked(list, checked) {
+    const tr = editor.state.tr;
+    list.node.descendants((n, pos) => {
+      if (n.type.name === 'taskItem' && n.attrs.checked !== checked) tr.setNodeAttribute(list.pos + 1 + pos, 'checked', checked);
+    });
+    if (tr.docChanged) editor.view.dispatch(tr);
+  }
+
+  /** ⇧⌘U: the selected checklist items flip; if some are unchecked, all become checked. */
+  function toggleChecked() {
+    const { state } = editor;
+    const { from, to, $from } = state.selection;
+    /** @type {number[]} */
+    const items = [];
+    state.doc.nodesBetween(from, to, (n, pos) => void (n.type.name === 'taskItem' && items.push(pos)));
+    // The cursor's own item first; the nested ones are only included when selected.
+    const own = itemAt();
+    const list = own?.node.type.name === 'taskItem' ? [$from.before(own.depth)] : [];
+    const targets = from === to ? list : items;
+    if (!targets.length) return;
+    const checked = targets.some((pos) => !state.doc.nodeAt(pos)?.attrs.checked);
+    const tr = state.tr;
+    for (const pos of targets) tr.setNodeAttribute(pos, 'checked', checked);
+    editor.view.dispatch(tr);
+  }
+
+  // ---- Commands: the toolbar, the Aa menu and the shortcuts all run these ----
+
+  /** @type {Record<string, (c: any) => any>} chain → chain, without .run() */
+  const styles = {
+    title: (c) => c.setHeading({ level: 1 }),
+    heading: (c) => c.setHeading({ level: 2 }),
+    subheading: (c) => c.setHeading({ level: 3 }),
+    // Body: a plain line, out of any list, quote or Monostyled block.
+    body: (c) => c.clearNodes(),
+    mono: (c) => (editor.isActive('codeBlock') ? c : c.setCodeBlock()),
+    bold: (c) => c.toggleBold(),
+    italic: (c) => c.toggleItalic(),
+    underline: (c) => c.toggleUnderline(),
+    strike: (c) => c.toggleStrike(),
+    highlight: (c) => c.toggleMark('highlight'),
+    bullet: (c) => setBulletList(c, '*'),
+    dashed: (c) => setBulletList(c, '-'),
+    ordered: (c) => c.toggleOrderedList(),
+    check: (c) => c.toggleTaskList(),
+    quote: (c) => c.toggleBlockquote(),
+    indent: (c) => indent(c),
+    outdent: (c) => c.liftListItem(itemType()),
+    divider: (c) => c.setHorizontalRule(),
+    table: (c) => c.insertTable({ rows: 2, cols: 2, withHeaderRow: true }),
+    rowAbove: (c) => c.addRowBefore(),
+    rowBelow: (c) => c.addRowAfter(),
+    columnLeft: (c) => c.addColumnBefore(),
+    columnRight: (c) => c.addColumnAfter(),
+    deleteRow: (c) => c.deleteRow(),
+    deleteColumn: (c) => c.deleteColumn(),
+    deleteTable: (c) => c.deleteTable(),
+  };
+  /** Commands that make their own change. @type {Record<string, () => void>} */
+  const actions = {
+    moveUp: () => moveItem(-1),
+    moveDown: () => moveItem(1),
+    toggleChecked,
+    checkAll: () => {
+      const list = checklistAround(editor.state.selection.$from);
+      if (list) setChecked(list, true);
+    },
+    uncheckAll: () => {
+      const list = checklistAround(editor.state.selection.$from);
+      if (list) setChecked(list, false);
+    },
+    fold: () => {
+      const section = sectionAt(editor.state.doc, editor.state.selection.from);
+      if (!section) return;
+      // Folding from inside the section puts the cursor on its heading (it can't stay hidden).
+      const tr = editor.state.tr.setMeta(foldKey, { toggle: section.pos });
+      if (editor.state.selection.from > section.from) tr.setSelection(TextSelection.create(tr.doc, section.from - 1));
+      editor.view.dispatch(tr);
+    },
+    expandAll: () => editor.view.dispatch(editor.state.tr.setMeta(foldKey, { expandAll: true })),
+  };
+
+  /**
+   * A selection that starts in the title line (⌘A, or ⇧-selecting up to the top) is styled from
+   * the body's start: the title takes no styles, and with it in the range most commands refuse.
+   */
+  const bodySelection = (c) =>
+    c.command(({ tr }) => {
+      const bodyStart = tr.doc.firstChild.nodeSize;
+      const { from, $to, empty } = tr.selection;
+      if (!empty && from < bodyStart && $to.pos > bodyStart) tr.setSelection(TextSelection.between(tr.doc.resolve(bodyStart), $to));
+      return true;
+    });
   const commands = {
-    heading: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
-    subheading: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
-    bold: () => editor.chain().focus().toggleBold().run(),
-    italic: () => editor.chain().focus().toggleItalic().run(),
-    strike: () => editor.chain().focus().toggleStrike().run(),
-    bullet: () => editor.chain().focus().toggleBulletList().run(),
-    ordered: () => editor.chain().focus().toggleOrderedList().run(),
-    check: () => editor.chain().focus().toggleTaskList().run(),
-    quote: () => editor.chain().focus().toggleBlockquote().run(),
+    ...Object.fromEntries(Object.entries(styles).map(([name, apply]) => [name, (focus) => apply(bodySelection(focus ? editor.chain().focus() : editor.chain())).run()])),
+    ...Object.fromEntries(Object.entries(actions).map(([name, act]) => [name, (focus) => (act(), focus && editor.commands.focus())])),
     link: () => {
       const current = editor.getAttributes('link').href ?? '';
       const url = options.askLink(current);
@@ -612,17 +1071,46 @@ export function createNoteEditor(options) {
       return editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
     },
   };
+  /** The paragraph style at the cursor, as the Aa menu names it. */
+  const paragraphStyle = () => {
+    const block = editor.state.selection.$from.parent;
+    if (block.type.name === 'heading') return block.attrs.level === 1 ? 'title' : block.attrs.level === 2 ? 'heading' : 'subheading';
+    if (block.type.name === 'codeBlock') return 'mono';
+    return block.type.name === 'noteTitle' ? '' : 'body';
+  };
   const activeChecks = {
-    heading: () => editor.isActive('heading', { level: 1 }),
-    subheading: () => editor.isActive('heading', { level: 2 }) || editor.isActive('heading', { level: 3 }),
+    title: () => paragraphStyle() === 'title',
+    heading: () => paragraphStyle() === 'heading',
+    subheading: () => paragraphStyle() === 'subheading',
+    body: () => paragraphStyle() === 'body',
+    mono: () => paragraphStyle() === 'mono',
     bold: () => editor.isActive('bold'),
     italic: () => editor.isActive('italic'),
+    underline: () => editor.isActive('underline'),
     strike: () => editor.isActive('strike'),
-    bullet: () => editor.isActive('bulletList') && !editor.isActive('taskList'),
-    ordered: () => editor.isActive('orderedList'),
-    check: () => editor.isActive('taskList'),
+    highlight: () => editor.isActive('highlight'),
+    bullet: () => inList('bulletList', '*'),
+    dashed: () => inList('bulletList', '-'),
+    ordered: () => inList('orderedList'),
+    check: () => inList('taskList'),
     quote: () => editor.isActive('blockquote'),
     link: () => editor.isActive('link'),
+    table: () => inTable(),
+    folded: () => {
+      const section = sectionAt(editor.state.doc, editor.state.selection.from);
+      return !!section && foldKey.getState(editor.state).includes(section.pos);
+    },
+  };
+  /** Whether a command can do anything where the cursor is (the menu disables the rest). */
+  const enabledChecks = {
+    indent: () => canIndent(),
+    outdent: () => !!itemAt() && editor.can().liftListItem(itemType()),
+    moveUp: () => !!itemAt(),
+    moveDown: () => !!itemAt(),
+    checkAll: () => !!checklistAround(editor.state.selection.$from),
+    uncheckAll: () => !!checklistAround(editor.state.selection.$from),
+    fold: () => !!sectionAt(editor.state.doc, editor.state.selection.from),
+    expandAll: () => foldKey.getState(editor.state).length > 0,
   };
 
   /** Plain text of a node, with tags and raw bits as written. */
@@ -640,13 +1128,21 @@ export function createNoteEditor(options) {
   };
 
   const api = {
-    /** @param {keyof typeof commands} name */
-    run(name) {
-      commands[name]?.();
+    /**
+     * Runs a command. With focus: false (from the Aa menu) focus stays where it is, and the
+     * command applies to the text selected before the menu opened.
+     * @param {keyof typeof commands} name @param {{ focus?: boolean }} [opts]
+     */
+    run(name, { focus = true } = {}) {
+      commands[name]?.(focus);
     },
     /** @param {keyof typeof activeChecks} name */
     isActive(name) {
       return activeChecks[name]?.() ?? false;
+    },
+    /** @param {string} name */
+    isEnabled(name) {
+      return enabledChecks[name]?.() ?? true;
     },
     /** Calls back on every cursor move or change, e.g. to update toolbar buttons. @param {() => void} fn */
     onState(fn) {

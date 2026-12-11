@@ -172,6 +172,17 @@ test('sortNotes puts pinned first, then most recently edited or created; excerpt
   assert.equal(excerpt(b), 'Call Ana about file_name');
 });
 
+test('excerpt shows highlighted and underlined text without their marks (Apple Notes styles)', () => {
+  const data = createDefaultData();
+  const note = addNote(data, { title: 'Plan' });
+  note.body = '## Plan\n\n* Ask ==Ana== about the <u>budget</u>';
+  assert.equal(excerpt(note), 'Ask Ana about the budget');
+  note.body = '- a == b == c, and \\==kept==';
+  assert.equal(excerpt(note), 'a == b == c, and ==kept==');
+  note.body = '```\nmono\n```';
+  assert.equal(excerpt(note), 'mono');
+});
+
 test('views and counts are per side; search reaches note bodies', () => {
   const data = createDefaultData();
   addView(data, 'Task view', defaultViewConfig());

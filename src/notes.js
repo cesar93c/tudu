@@ -189,12 +189,15 @@ export function sortNotes(notes, by = 'updated') {
  */
 export function excerpt(note) {
   for (const raw of note.body.split('\n')) {
+    if (/^\s*(```|~~~)/.test(raw)) continue; // a Monostyled block's fence; its text comes next
     const line = raw
       .replace(/^\s*(#{1,6}\s+|>\s*|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/, '')
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
       .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/[*_~`]{1,3}([^*_~`]+)[*_~`]{1,3}/g, '$1')
-      .replace(/\\([\\`*_[\]~#>+\-.!&<])/g, '$1')
+      .replace(/(?<!\\)==(?=\S)([^=\n]*?[^\s\\])==/g, '$1')
+      .replace(/<\/?u>/gi, '')
+      .replace(/\\([\\`*_[\]~#>+\-.!&<=])/g, '$1')
       .trim();
     if (line && line !== '---' && line.toLowerCase() !== note.title.trim().toLowerCase()) return line;
   }
