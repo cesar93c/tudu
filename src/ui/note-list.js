@@ -1,5 +1,5 @@
-// Renders notes as a list or a board (no drag: notes are ordered pinned first, then by last edit
-// or by creation date, as the view says).
+// Renders notes as a list or a board (notes aren't dragged: they are ordered pinned first, then by last edit
+// or by creation date, as the view says; their groups can be, see group-drag.js).
 // In the list, the open note is shown expanded in its row (see note-panel.js).
 
 import { valuesOf } from '../model.js';
@@ -7,6 +7,7 @@ import { addNote, defaultNoteTitle, excerpt, noteFields, removeNote, sortNotes }
 import { activeFilterCount, buildGroups, valueForGroup } from '../query.js';
 import { summaryLine, yogurtId } from '../meetings.js';
 import { fill, h, icon, isTouch, linkText } from './dom.js';
+import { groupHandle } from './group-drag.js';
 import { listedNotes, meetingChip, meetingsOf, pinMeeting, rowSuggestion } from './meeting.js';
 import { frozenOrder, inlineNote } from './note-panel.js';
 import { quickAddValues } from './quick-add.js';
@@ -80,17 +81,31 @@ export function renderNotes(el, ctx) {
       if (board) {
         return h(
           'section',
-          { class: 'column', 'aria-label': group.label },
-          h('h2', { class: 'column-header' }, group.color && h('span', { class: 'dot', style: { background: group.color } }), group.label, h('span', { class: 'count' }, group.tasks.length)),
+          { class: 'column', dataset: { group: group.key }, 'aria-label': group.label },
+          h(
+            'h2',
+            { class: 'column-header' },
+            group.color && h('span', { class: 'dot', style: { background: group.color } }),
+            group.label,
+            h('span', { class: 'count' }, group.tasks.length),
+            showHeaders && groupHandle(group, true),
+          ),
           notes,
           groupAddForm(group, ctx),
         );
       }
       return h(
         'section',
-        { class: 'group', 'aria-label': showHeaders ? group.label : null },
+        { class: 'group', dataset: { group: group.key }, 'aria-label': showHeaders ? group.label : null },
         showHeaders &&
-          h('h2', { class: 'group-header group-header-static' }, group.color && h('span', { class: 'dot', style: { background: group.color } }), group.label, h('span', { class: 'count' }, group.tasks.length)),
+          h(
+            'h2',
+            { class: 'group-header group-header-static' },
+            groupHandle(group, false),
+            group.color && h('span', { class: 'dot', style: { background: group.color } }),
+            group.label,
+            h('span', { class: 'count' }, group.tasks.length),
+          ),
         notes,
         showHeaders && groupAddForm(group, ctx),
       );

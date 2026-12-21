@@ -79,11 +79,42 @@ export function sortTasks(tasks) {
 export function groupSkeleton(data, groupBy) {
   const field = groupBy === 'none' ? null : getField(data, groupBy);
   if (!field) return [{ key: 'all', label: '', tasks: [] }];
-  if (field.type === 'date') return BUCKETS.map((b) => ({ key: b.key, label: b.label, tasks: [] }));
-  return [
-    ...field.options.map((o) => ({ key: o.id, label: o.label, color: o.color, tasks: [] })),
-    { key: NONE, label: `No ${field.name.toLowerCase()}`, tasks: [] },
-  ];
+  if (field.type === 'date') {
+    const order = field.groupOrder ?? [];
+    const rank = (key) => (order.includes(key) ? order.indexOf(key) : order.length);
+    return BUCKETS.map((b) => ({ key: b.key, label: b.label, tasks: [] })).sort((a, b) => rank(a.key) - rank(b.key));
+  }
+  /** @type {Group[]} */
+  const groups = field.options.map((o) => ({ key: o.id, label: o.label, color: o.color, tasks: [] }));
+  groups.splice(Math.min(field.noneIndex ?? groups.length, groups.length), 0, { key: NONE, label: `No ${field.name.toLowerCase()}`, tasks: [] });
+  return groups;
+}
+
+/**
+ * Moves a field's group next to another one: before `target`, or after it when `after` is set.
+ * The order is the field's (its values, or a date field's buckets), so it holds everywhere: tasks
+ * and notes, list and board, every view. Returns false when nothing changed.
+ * @param {Data} data @param {string} fieldId @param {string} key @param {string} target @param {boolean} [after]
+ */
+export function moveGroup(data, fieldId, key, target, after = false) {
+  const field = getField(data, fieldId);
+  if (!field || key === target) return false;
+  const keys = groupSkeleton(data, fieldId).map((g) => g.key);
+  if (!keys.includes(key) || !keys.includes(target)) return false;
+  const order = keys.filter((k) => k !== key);
+  order.splice(order.indexOf(target) + (after ? 1 : 0), 0, key);
+  if (order.join('\n') === keys.join('\n')) return false;
+  if (field.type === 'date') {
+    if (order.join() === BUCKETS.map((b) => b.key).join()) delete field.groupOrder;
+    else field.groupOrder = order;
+  } else {
+    const byId = new Map(field.options.map((o) => [o.id, o]));
+    field.options = order.filter((k) => k !== NONE).map((k) => /** @type {any} */ (byId.get(k)));
+    const none = order.indexOf(NONE);
+    if (none === order.length - 1) delete field.noneIndex;
+    else field.noneIndex = none;
+  }
+  return true;
 }
 
 /**

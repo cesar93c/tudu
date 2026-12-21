@@ -1,7 +1,7 @@
 // Data model and the operations that change it.
 // Every function mutates the `data` object passed in; the store handles notification and saving.
 
-import { isISODate } from './dates.js';
+import { BUCKETS, isISODate } from './dates.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -34,7 +34,11 @@ export const PALETTE = ['#4073ff', '#299438', '#884dff', '#14aaf5', '#eb96eb', '
 /**
  * @typedef {{ id: string, label: string, color: string, shortcut?: string }} Option
  *   (`shortcut` is an emoji or short text: shows a one-click toggle for this value on every task.)
- * @typedef {{ id: string, name: string, type: 'select' | 'date' | 'text', builtin?: boolean, multiple?: boolean, options: Option[] }} Field
+ * @typedef {{ id: string, name: string, type: 'select' | 'date' | 'text', builtin?: boolean, multiple?: boolean, options: Option[],
+ *   noneIndex?: number, groupOrder?: string[] }} Field
+ *   (Groups follow the order of `options`; `noneIndex` is where the "No value" group sits among
+ *   them, last when absent. A date field's `groupOrder` lists its deadline buckets in order,
+ *   the default order when absent. See docs/specs/group-order.md.)
  * @typedef {{ id: string, title: string, description: string, done: boolean }} Subtask
  * @typedef {{ id: string, text: string, createdAt: string }} Comment
  * @typedef {{ id: string, title: string, description: string, done: boolean, completedAt: string | null,
@@ -127,6 +131,7 @@ export function normalizeData(raw) {
                 }))
             : [],
         }))
+        .map((f) => ({ ...f, ...groupOrderOf(f, input.fields.find((raw) => raw?.id === f.id)) }))
     : [];
   // Built-in fields always exist, even if a file lost them.
   for (const builtin of base.fields) {
@@ -165,6 +170,25 @@ export function normalizeData(raw) {
     : [];
 
   return { version: SCHEMA_VERSION, updatedAt: str(input.updatedAt, base.updatedAt), fields, tasks, views, notes: [] };
+}
+
+/**
+ * The valid group order settings of a field read from disk (none when they're the default).
+ * @param {Field} field @param {any} raw
+ * @returns {{ noneIndex?: number, groupOrder?: string[] }}
+ */
+function groupOrderOf(field, raw) {
+  if (field.type === 'select') {
+    const i = raw.noneIndex;
+    return Number.isInteger(i) && i >= 0 && i < field.options.length ? { noneIndex: i } : {};
+  }
+  if (field.type === 'date' && Array.isArray(raw.groupOrder)) {
+    const keys = BUCKETS.map((b) => b.key);
+    const order = [...new Set(raw.groupOrder.filter((k) => keys.includes(k)))];
+    for (const k of keys) if (!order.includes(k)) order.push(k);
+    return order.join() === keys.join() ? {} : { groupOrder: order };
+  }
+  return {};
 }
 
 /**
@@ -298,7 +322,11 @@ export function shortcutsOf(data) {
 export function removeOption(data, fieldId, optionId) {
   const field = getField(data, fieldId);
   if (!field) return;
+  // "No value" keeps its place among the values left.
+  const index = field.options.findIndex((o) => o.id === optionId);
+  if (field.noneIndex !== undefined && index >= 0 && index < field.noneIndex) field.noneIndex--;
   field.options = field.options.filter((o) => o.id !== optionId);
+  if (field.noneIndex !== undefined && field.noneIndex >= field.options.length) delete field.noneIndex;
   for (const task of itemsOf(data)) {
     if (valuesOf(task, fieldId).includes(optionId)) setValue(data, task, fieldId, valuesOf(task, fieldId).filter((v) => v !== optionId));
   }

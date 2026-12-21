@@ -5,6 +5,7 @@ import { getField, isEmojiShortcut, removeTask, setDone, shortcutsOf, toggleValu
 import { activeFilterCount, buildGroups, valueForGroup } from '../query.js';
 import { celebrate } from './celebrate.js';
 import { fill, h, icon, isTouch, linkText } from './dom.js';
+import { groupHandle } from './group-drag.js';
 import { createTask } from './quick-add.js';
 
 /** Groups the user collapsed, and tasks whose subtasks are hidden (kept for the session). */
@@ -36,7 +37,7 @@ export function renderTasks(el, ctx) {
   }
 
   const showHeaders = config.groupBy !== 'none';
-  fill(el, ...groups.map((group) => (board ? renderColumn(group, ctx) : renderGroup(group, ctx, showHeaders))));
+  fill(el, ...groups.map((group) => (board ? renderColumn(group, ctx, showHeaders) : renderGroup(group, ctx, showHeaders))));
 }
 
 // ---- Groups and columns ----------------------------------------------------
@@ -52,6 +53,7 @@ function renderGroup(group, ctx, showHeader) {
       h(
         'h2',
         { class: 'group-header' },
+        groupHandle(group, false),
         h(
           'button',
           {
@@ -101,7 +103,7 @@ function groupAddForm(group, ctx) {
   );
 }
 
-function renderColumn(group, ctx) {
+function renderColumn(group, ctx, movable) {
   const column = h(
     'section',
     { class: 'column', dataset: { group: group.key }, 'aria-label': group.label },
@@ -111,6 +113,7 @@ function renderColumn(group, ctx) {
       group.color && h('span', { class: 'dot', style: { background: group.color } }),
       group.label,
       h('span', { class: 'count' }, group.tasks.length),
+      movable && groupHandle(group, true),
     ),
     h('ul', { class: 'task-list' }, group.tasks.map((t) => renderTask(t, ctx, group.key))),
     groupAddForm(group, ctx),

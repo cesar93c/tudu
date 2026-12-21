@@ -3,9 +3,8 @@
 // All filters live in one "Filters" menu, so the bar stays short however many fields there are.
 // The controls are icons; each names itself with a data-tip tooltip (see installTooltips).
 
-import { BUCKETS } from '../dates.js';
 import { sameViewConfig } from '../model.js';
-import { NONE, activeFilterCount, groupableFields, viewsOf } from '../query.js';
+import { activeFilterCount, groupSkeleton, groupableFields, viewsOf } from '../query.js';
 import { fill, h, icon } from './dom.js';
 import { closePopover, menuButtonAttrs, openPopover } from './popover.js';
 
@@ -167,11 +166,9 @@ function openRadioMenu(anchor, id, title, options, current, pick) {
 
 // ---- Popovers ---------------------------------------------------------------
 
-/** The values a field can be filtered by. */
-function filterChoices(field) {
-  return field.type === 'date'
-    ? BUCKETS.map((b) => ({ value: b.key, label: b.label, color: '' }))
-    : [...field.options.map((o) => ({ value: o.id, label: o.label, color: o.color })), { value: NONE, label: `No ${field.name.toLowerCase()}`, color: '' }];
+/** The values a field can be filtered by, in its group order. @param {import('../model.js').Data} data */
+function filterChoices(data, field) {
+  return groupSkeleton(data, field.id).map((g) => ({ value: g.key, label: g.label, color: g.color ?? '' }));
 }
 
 /**
@@ -207,7 +204,7 @@ function openFilters(anchor, ctx) {
   refreshers.push(() => (clear.hidden = activeFilterCount(config()) === 0));
 
   const section = (field) => {
-    const choices = filterChoices(field);
+    const choices = filterChoices(ctx.store.data, field);
     const bodyId = `filter-body-${field.id}`;
     const value = h('span', { class: 'filter-field-value' });
     const startOpen = selected(field).length > 0;

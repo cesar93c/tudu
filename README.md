@@ -6,6 +6,7 @@ A simple, friendly to-do app that runs in your browser and saves your tasks and 
 - Built-in fields: **Project**, **Deadline**, **Owner**, **Importance**, plus your own custom fields (pick-list, date or text)
 - Pick-list values act as colored tags you add as you go. Any pick-list (except Importance) can allow **multiple values**, e.g. a task in two projects
 - Filters (show only or hide values), search, grouping by any field, each group with its own “+ Add task”
+- **Reorder groups:** drag a group's ⋮⋮ handle (in its header, or a board column's) to put the groups in the order you want, or focus it and use the arrow keys. The order belongs to the field, so it holds everywhere: tasks and notes, list and board, every view, and the field's values in menus ([spec](docs/specs/group-order.md))
 - New tasks go to the top; drag and drop to reorder (live gap, auto-scroll, Esc to cancel) or use the ⋮⋮ handle with arrow keys
 - **Shortcuts:** give any pick-list value an emoji or short text in Settings › Fields & tags (e.g. 🚩 or “P1” for Importance › High); search or browse every Unicode emoji there, or press ⌃⌘Space for the Mac emoji picker and it becomes a one-click toggle on every task. None are set by default
 - **List** and **Board** layouts with fixed-width columns. Dragging a card between columns changes its value
@@ -146,7 +147,7 @@ Spec: [docs/specs/mcp.md](docs/specs/mcp.md).
 
 | Place | What |
 |---|---|
-| `todos.json` in your chosen folder | Tasks, fields and views. Plain JSON, so it works with Time Machine and iCloud Drive |
+| `todos.json` in your chosen folder | Tasks, fields (with the order of their groups) and views. Plain JSON, so it works with Time Machine and iCloud Drive |
 | `notes/*.md` in your chosen folder | One Markdown file per note; images and pasted meeting transcripts in `notes/attachments/`. Meeting files Yogurt writes live here too (TuDú reads them, never changes them) |
 | `.tudu-backups/` in your chosen folder | Copies of files from before the MCP server changed them, or from a conflict between TuDú and another app. Pruned automatically (7 days, at most 20) |
 | Browser storage (`localStorage`, IndexedDB) | A safety copy of tasks, updated instantly. Without a folder (and in Safari/Firefox), also your notes and their images |
@@ -225,7 +226,7 @@ src/
   store.js            State, change notifications, debounced saving; notes saved file by file; reloads and conflict backups when other apps change the files; merges with other TuDú windows
   connector.js        Puts the MCP connector in the folder and keeps it current; the Terminal setup line
   app.js              Wiring, keyboard shortcuts
-  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, meetings in notes (meeting.js: suggestions, tabs, Replace transcript), note windows (note-window.js: opening them, which notes have one, keeping windows in step), celebrations (celebrate.js: the dog)
+  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; group-drag.js: drag a group or column to reorder groups; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, meetings in notes (meeting.js: suggestions, tabs, Replace transcript), note windows (note-window.js: opening them, which notes have one, keeping windows in step), celebrations (celebrate.js: the dog)
 mcp/                  Local MCP server (Node, no dependencies), built into vendor/tudu-mcp.mjs
   server.js           MCP over stdio (JSON-RPC), confirmation dialog, apply
   setup.js            `setup claude|json`: register with Claude Code, or print the JSON entry

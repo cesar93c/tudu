@@ -7,11 +7,11 @@
 
 import { applyMove, valueForGroup } from '../query.js';
 
-const START_DISTANCE = 6; // px the pointer must move before a press becomes a drag
+export const START_DISTANCE = 6; // px the pointer must move before a press becomes a drag
 const LONG_PRESS = 450; // ms a touch must stay still on a task to pick it up
 const EDGE = 64; // px from an edge where auto-scroll kicks in
 const MAX_SCROLL_SPEED = 18; // px per frame
-const ANIMATION = { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
+export const ANIMATION = { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
 
 /** Elements a press shouldn't start a drag from (they have their own click behavior). */
 const NO_DRAG = 'button:not(.task-title):not(.drag-handle), input, textarea, select, a, .subtasks';
@@ -170,35 +170,10 @@ export function setupDrag(root, ctx) {
     }
   }
 
-  /** Scrolls the task area (and the board sideways) when dragging near an edge. */
+  /** Scrolls while the pointer is near an edge, and moves the gap along. */
   function autoScroll() {
     if (!drag) return;
-    // The task area scrolls inside .main on a wide window, and the whole page on a phone.
-    const main = /** @type {HTMLElement} */ (document.querySelector('.main'));
-    const inner = main.scrollHeight > main.clientHeight;
-    const scroller = inner ? main : /** @type {HTMLElement} */ (document.scrollingElement);
-    const area = inner ? main.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-    // The fixed header covers the top of the scroll area, so the "top edge" is its bottom.
-    const header = inner ? document.getElementById('main-top')?.getBoundingClientRect() : null;
-    const top = Math.max(area.top, header?.bottom ?? area.top);
-    const speed = (distance) => Math.min(MAX_SCROLL_SPEED, Math.ceil(distance / 3));
-    let scrolled = false;
-
-    if (drag.y < top + EDGE && scroller.scrollTop > 0) {
-      scroller.scrollTop -= speed(top + EDGE - drag.y);
-      scrolled = true;
-    } else if (drag.y > area.bottom - EDGE) {
-      scroller.scrollTop += speed(drag.y - (area.bottom - EDGE));
-      scrolled = true;
-    }
-    const board = root.classList.contains('board') ? root : null;
-    if (board) {
-      const r = board.getBoundingClientRect();
-      if (drag.x < r.left + EDGE) board.scrollLeft -= speed(r.left + EDGE - drag.x);
-      else if (drag.x > r.right - EDGE) board.scrollLeft += speed(drag.x - (r.right - EDGE));
-      scrolled ||= drag.x < r.left + EDGE || drag.x > r.right - EDGE;
-    }
-    if (scrolled) updateTarget();
+    if (scrollNearEdges(root, drag.x, drag.y)) updateTarget();
     drag.raf = requestAnimationFrame(autoScroll);
   }
 
@@ -281,13 +256,51 @@ export function setupDrag(root, ctx) {
   }
 }
 
-function swallowClick(event) {
+/**
+ * Scrolls the task area (and the board sideways) when a drag is near an edge, a step per frame.
+ * Shared with group-drag.js. @param {HTMLElement} root @param {number} x @param {number} y
+ * @returns {boolean} true if it scrolled
+ */
+export function scrollNearEdges(root, x, y) {
+  const scroller = taskScroller();
+  const inner = scroller !== document.scrollingElement;
+  const area = inner ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+  // The fixed header covers the top of the scroll area, so the "top edge" is its bottom.
+  const header = inner ? document.getElementById('main-top')?.getBoundingClientRect() : null;
+  const top = Math.max(area.top, header?.bottom ?? area.top);
+  const speed = (distance) => Math.min(MAX_SCROLL_SPEED, Math.ceil(distance / 3));
+  let scrolled = false;
+
+  if (y < top + EDGE && scroller.scrollTop > 0) {
+    scroller.scrollTop -= speed(top + EDGE - y);
+    scrolled = true;
+  } else if (y > area.bottom - EDGE) {
+    scroller.scrollTop += speed(y - (area.bottom - EDGE));
+    scrolled = true;
+  }
+  const board = root.classList.contains('board') ? root : null;
+  if (board) {
+    const r = board.getBoundingClientRect();
+    if (x < r.left + EDGE) board.scrollLeft -= speed(r.left + EDGE - x);
+    else if (x > r.right - EDGE) board.scrollLeft += speed(x - (r.right - EDGE));
+    scrolled ||= x < r.left + EDGE || x > r.right - EDGE;
+  }
+  return scrolled;
+}
+
+/** What scrolls the task area: .main on a wide window, the whole page on a phone. */
+export function taskScroller() {
+  const main = /** @type {HTMLElement} */ (document.querySelector('.main'));
+  return main.scrollHeight > main.clientHeight ? main : /** @type {HTMLElement} */ (document.scrollingElement);
+}
+
+export function swallowClick(event) {
   event.preventDefault();
   event.stopPropagation();
 }
 
 /** Screen-reader announcement. @param {string} message */
-function announce(message) {
+export function announce(message) {
   const el = document.getElementById('sr-status');
   if (el) el.textContent = message;
 }

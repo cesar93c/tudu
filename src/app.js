@@ -7,6 +7,7 @@ import { viewsOf } from './query.js';
 import { createStore } from './store.js';
 import { fill } from './ui/dom.js';
 import { setupDrag } from './ui/drag.js';
+import { setupGroupDrag } from './ui/group-drag.js';
 import { setupSwipe } from './ui/swipe.js';
 import { folderSupported } from './storage.js';
 import { setupQuickAdd } from './ui/quick-add.js';
@@ -401,6 +402,7 @@ function toast(message, action) {
 setupQuickAdd(/** @type {HTMLFormElement} */ ($('quick-add')), /** @type {HTMLInputElement} */ ($('quick-add-input')), ctx);
 
 setupDrag($('tasks'), ctx);
+setupGroupDrag($('tasks'), ctx);
 setupSwipe($('tasks'));
 
 // ---- "+" button (phone) --------------------------------------------------

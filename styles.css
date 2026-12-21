@@ -1549,6 +1549,73 @@ body.is-dragging .task-row:hover .drag-handle {
 body.is-dragging .task-row .task-shortcut:not(.on) {
   display: none;
 }
+
+/* ---- Reorder groups and columns (src/ui/group-drag.js) ---- */
+.group-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.group-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  cursor: grab;
+  opacity: 0;
+  touch-action: none; /* lets touch drags start here instead of scrolling */
+}
+.group-handle .icon {
+  stroke-width: 3;
+}
+/* In the list it hangs in the gutter, like a task's handle. */
+.group-header .group-handle {
+  position: absolute;
+  top: 50%;
+  left: -28px;
+  margin-top: -12px;
+}
+.column-header .group-handle {
+  margin-left: auto;
+}
+.group-header:hover .group-handle,
+.column:hover .group-handle,
+.group-handle:focus-visible {
+  opacity: 1;
+}
+.group-handle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+/* While a group is dragged in the list, every group folds to its header. */
+.is-dragging-group .group > :not(.group-header) {
+  display: none;
+}
+.is-dragging-group .group + .group {
+  margin-top: 8px;
+}
+.group-placeholder {
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  outline: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -1.5px;
+}
+.group-placeholder > * {
+  visibility: hidden;
+}
+.drag-ghost.group-ghost {
+  padding: 0 12px;
+  overflow: hidden;
+}
+.group-ghost .group-header {
+  border-bottom: 0;
+}
 .task.completing {
   opacity: 0;
   transform: translateX(12px);
@@ -2758,6 +2825,10 @@ dialog::backdrop {
     position: static;
     margin: -2px -6px 0 -6px;
   }
+  .group-header .group-handle {
+    position: static;
+    margin: 0 2px 0 -6px;
+  }
 }
 
 /* ---------- Touch (no hover), at any width: tablets and phones held sideways too ---------- */
@@ -2778,7 +2849,8 @@ dialog::backdrop {
   }
   /* What a mouse reveals on hover is always there. */
   .task-delete,
-  .drag-handle {
+  .drag-handle,
+  .group-handle {
     opacity: 1;
   }
   .task-shortcut {
