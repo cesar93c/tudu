@@ -17,12 +17,15 @@ import { closePopover, menuButtonAttrs, openPopover } from './popover.js';
 import { deleteNote, formatEdited } from './note-list.js';
 import { createTasks } from './quick-add.js';
 import { autoGrow, fieldRow } from './task-panel.js';
+import { closeMeetingParts, joinButton, meetingParts, refreshMeetingParts } from './meeting.js';
 
 /**
  * @typedef {{ noteId: string, mode: 'inline' | 'drawer' | 'window', root: HTMLElement,
- *   parts: { title: HTMLElement, head: HTMLElement, fields: HTMLElement, body: HTMLElement, foot: HTMLElement },
- *   api: any, order: string[], unlisten?: () => void }} OpenNote
- *   (`order`: the list order when the note opened, kept while it's open so rows don't jump as it's edited.)
+ *   parts: { title: HTMLElement, head: HTMLElement, fields: HTMLElement, body: HTMLElement, foot: HTMLElement,
+ *     meeting: HTMLElement, tabs: HTMLElement, extra: HTMLElement, handle: HTMLElement | null },
+ *   api: any, order: string[], unlisten?: () => void, meeting?: import('./meeting.js').MeetingState }} OpenNote
+ *   (`order`: the list order when the note opened, kept while it's open so rows don't jump as it's edited.
+ *   `meeting`: its tabs, when it's joined to a meeting recorded by Yogurt (see meeting.js).)
  */
 
 /** @type {OpenNote | null} */
@@ -120,7 +123,8 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
 /**
  * A click anywhere outside the open note folds it. Both the press and the release must be outside
  * (selecting text from inside the note and letting go outside doesn't fold it), and clicks in menus,
- * suggestions and dialogs that belong to the note (they live outside it in the page) don't count.
+ * suggestions and dialogs that belong to the note (they live outside it in the page) don't count,
+ * nor does the toast's Undo for something just done in the note.
  * Runs in the capture phase, before the clicked control: clicking another note's title folds this
  * one, then opens that one.
  * @param {HTMLElement} root @returns {() => void} removes the listeners
@@ -128,7 +132,7 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
 function foldOnClickOutside(ctx, root) {
   let downOutside = false;
   const outside = (/** @type {EventTarget | null} */ target) =>
-    target instanceof Element && target.isConnected && !root.contains(target) && !target.closest('#popover, .editor-suggest, dialog');
+    target instanceof Element && target.isConnected && !root.contains(target) && !target.closest('#popover, .editor-suggest, dialog, #toast');
   const onDown = (/** @type {PointerEvent} */ event) => {
     // A press that closes an open menu only closes the menu.
     const menuOpen = document.getElementById('popover')?.matches(':popover-open');
@@ -173,6 +177,7 @@ export function closeNote(ctx, { restoreFocus = true } = {}) {
   const { noteId, mode } = open;
   open.api?.destroy(); // sends the last keystrokes
   open.unlisten?.();
+  closeMeetingParts(open);
   open = null;
   if (mode === 'drawer' && dialog().open) dialog().close();
   const note = getNote(ctx.store.data, noteId);
@@ -206,13 +211,17 @@ function buildParts(root, noteId, mode) {
     fields: h('section', { class: 'panel-fields', id: `note-fields-${root.id || 'inline'}`, 'aria-label': 'Fields', hidden: !fieldsShown() }),
     body: h('section', { class: 'note-editor', 'aria-label': 'Note text' }),
     foot: h('p', { class: 'muted small panel-foot' }),
+    // A meeting's line (or a suggestion to join one), its tabs and the Summary/Transcript panel.
+    ...meetingParts(),
+    handle: /** @type {HTMLElement | null} */ (null),
   };
   if (mode === 'window') {
-    fill(root, parts.title, parts.head, parts.fields, parts.body, parts.foot);
+    fill(root, parts.title, parts.head, parts.meeting, parts.fields, parts.tabs, parts.body, parts.extra, parts.foot);
     return parts;
   }
   applyTextHeight(root, textHeight(noteId));
-  fill(root, parts.title, parts.head, parts.fields, parts.body, resizeHandle(root, noteId), parts.foot);
+  parts.handle = resizeHandle(root, noteId);
+  fill(root, parts.title, parts.head, parts.meeting, parts.fields, parts.tabs, parts.body, parts.extra, parts.handle, parts.foot);
   return parts;
 }
 
@@ -461,6 +470,7 @@ export function refreshNote(ctx) {
     open = null;
     was.api?.destroy();
     was.unlisten?.();
+    closeMeetingParts(was);
     if (was.mode === 'drawer' && dialog().open) dialog().close();
     return;
   }
@@ -515,6 +525,7 @@ export function refreshNote(ctx) {
     ),
     copyButton(ctx, noteId, mode),
     toggle,
+    joinButton(ctx, noteId, mode),
     // Only where a note can have a window of its own (Chrome on a computer, saving to a folder).
     mode !== 'window' && ctx.windows?.supported()
       ? h(
@@ -575,6 +586,7 @@ export function refreshNote(ctx) {
     h('div', { class: 'note-head-row' }, fold, actions),
     chips.length ? h('div', { class: 'note-meta-row' }, h('div', { class: 'task-meta' }, chips)) : null,
   );
+  refreshMeetingParts(ctx, open, note, parts);
   fill(parts.fields, noteFields(ctx.store.data).map((field) => fieldRow(field, note, (mutate, rebuild) => editNote(ctx, noteId, mutate, rebuild), ctx)));
   const { store } = ctx;
   fill(parts.foot,

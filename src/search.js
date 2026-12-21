@@ -89,7 +89,9 @@ function textsOf(item, data) {
   const values = data.fields.flatMap((f) =>
     f.type === 'select' ? labelsOf(item, data, f.id) : f.type === 'text' ? [normalize(String(item.values?.[f.id] ?? ''))] : [],
   );
-  const text = [item.description ?? '', item.body ?? '', ...(item.subtasks ?? []).map((s) => s.title), ...(item.comments ?? []).map((c) => c.text)];
+  // `searchText`: more text found with the item that isn't part of it (a meeting's summary and
+  // transcript, for the note joined to it; set by the notes list, never saved).
+  const text = [item.description ?? '', item.body ?? '', item.searchText ?? '', ...(item.subtasks ?? []).map((s) => s.title), ...(item.comments ?? []).map((c) => c.text)];
   return { title: normalize(item.title), values, text: text.map(normalize) };
 }
 

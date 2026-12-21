@@ -5,7 +5,9 @@
 import { valuesOf } from '../model.js';
 import { addNote, defaultNoteTitle, excerpt, noteFields, removeNote, sortNotes } from '../notes.js';
 import { activeFilterCount, buildGroups, valueForGroup } from '../query.js';
+import { summaryLine, yogurtId } from '../meetings.js';
 import { fill, h, icon, isTouch, linkText } from './dom.js';
+import { listedNotes, meetingChip, meetingsOf, pinMeeting, rowSuggestion } from './meeting.js';
 import { frozenOrder, inlineNote } from './note-panel.js';
 import { quickAddValues } from './quick-add.js';
 import { fieldTag, openFromRow } from './task-list.js';
@@ -21,7 +23,9 @@ export function renderNotes(el, ctx) {
   const sort = frozen
     ? (/** @type {any[]} */ notes) => [...notes].sort((a, b) => frozen.indexOf(a.id) - frozen.indexOf(b.id))
     : (/** @type {any[]} */ notes) => sortNotes(notes, config.sortBy);
-  const groups = buildGroups(store.data, config, today, { keepEmpty: board, items: store.data.notes, sort });
+  // Meetings recorded by Yogurt: each shows once (as the note joined to it, if any). See meeting.js.
+  const meetings = meetingsOf(ctx);
+  const groups = buildGroups(store.data, config, today, { keepEmpty: board, items: listedNotes(ctx, config, meetings), sort });
   // The open note stays visible even if it no longer matches the search or filters.
   const open = inlineNote();
   if (open && !board && !groups.some((g) => g.tasks.some((n) => n.id === open.noteId))) {
@@ -35,12 +39,24 @@ export function renderNotes(el, ctx) {
 
   if (!board && total === 0) {
     const filtered = activeFilterCount(config) > 0 || config.search;
+    // Only meetings, and none in the folder: say where they come from.
+    const noMeetings = config.noteType === 'meetings' && !meetings.files.size && activeFilterCount(config) === 1 && !config.search;
     fill(el,
       h(
         'div',
         { class: 'empty' },
-        h('p', { class: 'empty-title' }, filtered ? 'No notes match' : 'No notes yet'),
-        h('p', { class: 'muted' }, filtered ? 'Try removing a filter or changing the search.' : isTouch() ? 'Tap the box above and start writing.' : 'Click the box above (or press n) and start writing.'),
+        h('p', { class: 'empty-title' }, noMeetings ? 'No meetings yet' : filtered ? 'No notes match' : 'No notes yet'),
+        h(
+          'p',
+          { class: 'muted' },
+          noMeetings
+            ? 'Meetings recorded with Yogurt show up here once Yogurt saves a copy of each meeting to this folder’s notes folder.'
+            : filtered
+              ? 'Try removing a filter or changing the search.'
+              : isTouch()
+                ? 'Tap the box above and start writing.'
+                : 'Click the box above (or press n) and start writing.',
+        ),
       ),
     );
     return;
@@ -58,7 +74,7 @@ export function renderNotes(el, ctx) {
             openShown = true;
             return h('li', { class: 'note open', dataset: { id: note.id } }, open.root);
           }
-          return renderNote(note, ctx, group.key);
+          return renderNote(note, ctx, group.key, meetings);
         }),
       );
       if (board) {
@@ -105,13 +121,16 @@ function groupAddForm(group, ctx) {
   );
 }
 
-/** @param {import('../notes.js').Note} note */
-function renderNote(note, ctx, groupKey) {
+/** @param {import('../notes.js').Note} note @param {ReturnType<typeof meetingsOf>} meetings */
+function renderNote(note, ctx, groupKey, meetings) {
   const data = ctx.store.data;
   const today = ctx.today();
   const board = ctx.ui.config.layout === 'board';
-  const title = note.title || 'Untitled';
-  const text = excerpt(note);
+  // A meeting recorded by Yogurt: on its own (`loose`), or joined to this note.
+  const meeting = meetings.meetingOf(note);
+  const loose = meetings.isLoose(note);
+  const title = (loose ? meeting?.title : note.title) || 'Untitled';
+  const text = loose ? summaryLine(/** @type {any} */ (meeting)) : excerpt(note) || (meeting ? summaryLine(meeting) : '');
   const groupBy = ctx.ui.config.groupBy;
   // The row shows the date the list is sorted by, so the order explains itself.
   const byCreated = ctx.ui.config.sortBy === 'created';
@@ -155,9 +174,12 @@ function renderNote(note, ctx, groupKey) {
           'div',
           { class: 'task-meta' },
           elsewhere && h('span', { class: 'meta-item note-in-window', id: `in-window-${note.id}` }, icon('popout', 14), 'Open in another window'),
+          meeting && meetingChip(meeting, today),
           tags,
-          h('span', { class: 'meta-item note-edited' }, byCreated ? `Created ${formatEdited(note.created, today)}` : `Edited ${formatEdited(note.updated, today)}`),
+          // A meeting on its own shows when it was, not when its file was written.
+          !loose && h('span', { class: 'meta-item note-edited' }, byCreated ? `Created ${formatEdited(note.created, today)}` : `Edited ${formatEdited(note.updated, today)}`),
         ),
+        loose && meeting && rowSuggestion(ctx, note, meeting),
       ),
       h(
         'button',
@@ -167,7 +189,8 @@ function renderNote(note, ctx, groupKey) {
           'aria-pressed': String(note.pinned), // the state; the name stays "Pin …"
           'aria-label': `Pin “${title}”`,
           'data-tip': note.pinned ? 'Unpin' : 'Pin to the top',
-          onclick: () => ctx.store.update(() => (note.pinned = !note.pinned)),
+          // Yogurt's file is never changed: pinning a meeting on its own starts the user's note for it.
+          onclick: () => (loose && meeting ? pinMeeting(ctx, note, meeting) : ctx.store.update(() => (note.pinned = !note.pinned))),
         },
         icon('pin', 16),
       ),
@@ -203,20 +226,28 @@ export function formatEdited(iso, today) {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
-/** Deletes a note (its file too), with Undo bringing both back. Focus moves to the next note. */
+/**
+ * Deletes a note (its file too), with Undo bringing both back. Focus moves to the next note.
+ * A note joined to a meeting takes the meeting's Yogurt copy with it (the meeting stays in Yogurt);
+ * otherwise the meeting would show up again on its own.
+ */
 export function deleteNote(note, ctx) {
-  const copy = structuredClone(note);
+  const file = meetingsOf(ctx).fileOf(note);
+  const copies = [note, file].filter((n) => n !== null).map((n) => structuredClone(n));
   const rows = [...document.querySelectorAll('#tasks li.note')];
   const index = rows.findIndex((row) => /** @type {HTMLElement} */ (row).dataset.id === note.id);
   const neighbour = /** @type {HTMLElement | undefined} */ (rows[index + 1] ?? rows[index - 1])?.dataset.id;
-  ctx.store.update((data) => removeNote(data, note.id));
+  ctx.store.update((data) => {
+    removeNote(data, note.id);
+    if (file) removeNote(data, file.id);
+  });
   const next = neighbour && document.querySelector(`#tasks li[data-id="${CSS.escape(neighbour)}"] .note-title`);
   /** @type {HTMLElement | null} */ (next || document.getElementById('view-title'))?.focus();
-  ctx.toast('Note deleted', {
+  ctx.toast(file || yogurtId(note) ? 'Meeting note deleted (it stays in Yogurt)' : 'Note deleted', {
     label: 'Undo',
     onClick: () => {
-      ctx.store.update((data) => data.notes.push(copy));
-      /** @type {HTMLElement | null} */ (document.querySelector(`#tasks li[data-id="${CSS.escape(copy.id)}"] .note-title`))?.focus();
+      ctx.store.update((data) => data.notes.push(...copies.filter((c) => !data.notes.some((n) => n.id === c.id))));
+      /** @type {HTMLElement | null} */ (document.querySelector(`#tasks li[data-id="${CSS.escape(copies[0].id)}"] .note-title`))?.focus();
     },
   });
 }

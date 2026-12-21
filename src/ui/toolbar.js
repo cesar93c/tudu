@@ -194,7 +194,7 @@ function openFilters(anchor, ctx) {
       type: 'button',
       class: 'quiet-link filters-clear',
       onclick: (event) => {
-        ctx.setConfig({ filters: {}, exclude: [] });
+        ctx.setConfig({ filters: {}, exclude: [], noteType: undefined });
         const menu = event.currentTarget.closest('.filters-menu');
         menu.querySelectorAll('input[type="checkbox"]').forEach((input) => (input.checked = false));
         menu.querySelectorAll('.filter-mode').forEach((g) => g.querySelectorAll('.seg-btn').forEach((b, i) => b.setAttribute('aria-pressed', String(i === 0))));
@@ -283,6 +283,32 @@ function openFilters(anchor, ctx) {
     return h('div', { class: 'filter-field' }, toggleBtn, body);
   };
 
+  // Notes side: all notes, only plain notes, or only meetings recorded with Yogurt (meetings.js).
+  const typeButton = (value, label) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'seg-btn',
+        dataset: { type: value },
+        'aria-pressed': String((config().noteType ?? 'all') === value),
+        onclick: () => {
+          ctx.setConfig({ noteType: value === 'all' ? undefined : /** @type {any} */ (value) });
+          refresh();
+        },
+      },
+      label,
+    );
+  const noteType =
+    ctx.ui.side === 'notes' &&
+    h(
+      'div',
+      { class: 'filter-type' },
+      h('span', { class: 'filter-field-name', id: 'filter-type-label' }, 'Type'),
+      h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'filter-type-label' }, typeButton('all', 'All'), typeButton('notes', 'Notes'), typeButton('meetings', 'Meetings')),
+    );
+  if (noteType) refreshers.push(() => noteType.querySelectorAll('.seg-btn').forEach((b) => b.setAttribute('aria-pressed', String((config().noteType ?? 'all') === /** @type {HTMLElement} */ (b).dataset.type))));
+
   const sections = fields.map(section);
   refresh();
   openPopover(anchor, 'filters', [
@@ -299,6 +325,7 @@ function openFilters(anchor, ctx) {
           h('span', { class: 'switch-track', 'aria-hidden': 'true' }),
           h('span', null, 'Show completed tasks'),
         ),
+      noteType,
       fields.length ? sections : h('p', { class: 'muted small popover-note' }, 'No fields to filter by yet.'),
     ),
   ]);

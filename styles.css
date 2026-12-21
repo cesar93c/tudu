@@ -4095,3 +4095,182 @@ body.note-window #tasks {
 .note.in-window .note-excerpt {
   opacity: 0.7;
 }
+
+/* ---------- Meetings recorded by Yogurt (src/ui/meeting.js) ---------- */
+/* In the list: the microphone and time, and "Same meeting as …? Join · No". */
+.note-meeting .icon {
+  margin-right: 2px;
+}
+.meeting-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+.meeting-suggest > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-suggest .btn,
+.meeting-banner .btn {
+  min-height: 28px;
+}
+/* In the open note: the meeting's line, or the suggestion to join one. */
+.note-meeting-area:empty,
+.note-tabs-area:empty {
+  display: none;
+}
+.note-meeting-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: -4px 0 10px;
+  font-size: 13px;
+}
+.note-meeting-line > .icon {
+  color: var(--accent-ink);
+}
+.note-meeting-title {
+  font-weight: 600;
+}
+.note-meeting-people {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.note-meeting-separate {
+  margin-left: auto;
+  min-height: 24px;
+}
+.meeting-banner {
+  margin: -2px 0 12px;
+  justify-content: flex-start;
+  font-size: 13px;
+}
+.meeting-banner > .icon {
+  color: var(--accent-ink);
+  flex: none;
+}
+/* My notes · Summary · Transcript */
+.note-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+.note-tab {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.note-tab:hover {
+  color: var(--text);
+}
+.note-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.note-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px 4px 0 0;
+}
+.note-extra-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 8px;
+}
+.note-extra-head .banner {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.note-extra-empty {
+  padding: 16px 0 24px;
+}
+.note-extra-plain {
+  white-space: pre-wrap;
+  font: inherit;
+}
+/* Read-only text (summary, transcript): no title line, no empty room to write in. */
+.note-readonly.note-body {
+  min-height: 0;
+}
+.note-readonly .note-title-line {
+  display: none;
+}
+.note-readonly.note-body > .note-title-line + * {
+  margin-top: 0;
+}
+/* Replace transcript */
+.transcript-dialog form {
+  display: grid;
+  gap: 10px;
+}
+.transcript-title {
+  font-size: 18px;
+}
+.transcript-input {
+  width: 100%;
+  min-height: 240px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text);
+  font: 13px/1.5 var(--mono);
+  resize: vertical;
+}
+.transcript-error {
+  color: var(--danger);
+}
+.transcript-error:empty {
+  display: none;
+}
+.transcript-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Filters › Type */
+.filter-type {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0 10px 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+/* A transcript reads as turns: room above each speaker's name. */
+.note-extra-transcript .note-body > p:has(> strong:first-child):not(:first-child) {
+  margin-top: 0.9em;
+}
+@media (max-width: 760px) {
+  /* The question on its own line, Join and No together under it. */
+  .meeting-suggest > span {
+    flex-basis: 100%;
+  }
+}
+/* While Summary or Transcript shows, My notes is hidden, also in a note's own window (which lays
+   the editor out as a flex box). */
+.note-editor[hidden],
+.note-window-root .note-editor[hidden],
+.note-extra[hidden] {
+  display: none;
+}

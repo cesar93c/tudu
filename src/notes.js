@@ -10,6 +10,7 @@
 //   project: [ClientX]        ← pick-list values by label (a list when the field allows several)
 //   owner: Ana
 //   aliases: [kick]           ← keys TuDú doesn't use are kept as they were
+//   meeting: 6c1f…            ← joined to a meeting recorded by Yogurt (see meetings.js)
 //   ---
 //
 //   ## Decisions …
@@ -24,15 +25,18 @@ import { ensureOption, getField, uid, valuesOf } from './model.js';
  *   `readValue` is what TuDú would write for it, so an unchanged value keeps its original lines.)
  * @typedef {{ id: string, title: string, body: string, created: string, updated: string, pinned: boolean,
  *   values: Record<string, string | string[]>, file: string | null, fileTitle: string | null,
- *   header: HeaderEntry[], draft?: boolean }} Note
+ *   header: HeaderEntry[], draft?: boolean, meeting?: string, transcript?: string, notMeeting?: string[] }} Note
  *   (`file`: its file name in notes/, null until first saved. `fileTitle`: the title the file was named
  *   after, so only a title the user changes renames the file. `header`: the header as read.
- *   `draft`: a new note nothing was written in yet; it isn't saved, and is dropped if closed empty.)
+ *   `draft`: a new note nothing was written in yet; it isn't saved, and is dropped if closed empty.
+ *   `meeting`: the Yogurt meeting it's joined to; `transcript`: a pasted transcript replacing the
+ *   meeting's (a path like "attachments/x-transcript.md"); `notMeeting`: meetings never to suggest
+ *   for it. See meetings.js.)
  */
 
 export const NOTES_DIR = 'notes';
 export const ATTACHMENTS_DIR = 'attachments';
-const NOTE_KEYS = ['id', 'title', 'created', 'updated', 'pinned'];
+const NOTE_KEYS = ['id', 'title', 'created', 'updated', 'pinned', 'meeting', 'transcript', 'not-meeting'];
 
 /** Fields notes use: exactly the same as tasks. @param {import('./model.js').Data} data */
 export function noteFields(data) {
@@ -86,6 +90,10 @@ export function noteFromFile(data, fileName, text, fallbackDate = new Date(0).to
 
   const title = str(get('title')) ?? baseName;
   const created = str(get('created')) ?? fallbackDate;
+  const meeting = str(get('meeting'));
+  const transcript = str(get('transcript'));
+  const declined = get('not-meeting');
+  const notMeeting = (Array.isArray(declined) ? declined : [declined]).filter((v) => typeof v === 'string' && v.trim());
   return {
     id: str(get('id')) ?? uid(),
     title,
@@ -97,6 +105,9 @@ export function noteFromFile(data, fileName, text, fallbackDate = new Date(0).to
     file: fileName,
     fileTitle: title,
     header: entries,
+    ...(meeting ? { meeting } : {}),
+    ...(transcript ? { transcript } : {}),
+    ...(notMeeting.length ? { notMeeting } : {}),
   };
 }
 
@@ -113,6 +124,9 @@ export function noteToFile(data, note) {
     ['created', note.created],
     ['updated', note.updated],
     ['pinned', note.pinned],
+    ['meeting', note.meeting ?? null],
+    ['transcript', note.transcript ?? null],
+    ['not-meeting', note.notMeeting?.length ? note.notMeeting : null],
   ];
   const kept = new Set();
   for (const field of fields) {

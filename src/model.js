@@ -43,9 +43,11 @@ export const PALETTE = ['#4073ff', '#299438', '#884dff', '#14aaf5', '#eb96eb', '
  *   (`comments` are dated updates, oldest first.)
  *   (A pick-list field with `multiple` stores an array of option ids; every other field stores a string.)
  * @typedef {{ layout: 'list' | 'board', groupBy: string, showCompleted: boolean,
- *   filters: Record<string, string[]>, exclude: string[], search: string, sortBy?: NoteSort }} ViewConfig
+ *   filters: Record<string, string[]>, exclude: string[], search: string, sortBy?: NoteSort, noteType?: NoteType }} ViewConfig
  *   (`exclude` lists the field ids whose filter hides matching tasks instead of keeping them.)
  *   (`sortBy` only orders notes; tasks keep their manual order. Stored only when not the default.)
+ *   (`noteType` shows only plain notes or only meetings (Filters › Type); absent: both.)
+ * @typedef {'notes' | 'meetings'} NoteType
  * @typedef {'updated' | 'created'} NoteSort
  * @typedef {{ id: string, name: string, config: ViewConfig, kind?: 'notes' }} SavedView
  *   (`kind: 'notes'` for a view on the Notes side; task views have no kind.)
@@ -183,6 +185,7 @@ export function normalizeViewConfig(raw) {
     // Notes sort by last edit unless the view says otherwise. Older values (the tasks' removed
     // sortBy: 'manual', 'deadline'…) fall back to the default.
     ...(input.sortBy === 'created' ? { sortBy: /** @type {const} */ ('created') } : {}),
+    ...(input.noteType === 'notes' || input.noteType === 'meetings' ? { noteType: /** @type {NoteType} */ (input.noteType) } : {}),
   };
 }
 
@@ -472,7 +475,7 @@ export function sameViewConfig(a, b) {
       .filter(([, values]) => values?.length)
       .map(([fieldId, values]) => [fieldId, [...values].sort(), Boolean(c.exclude?.includes(fieldId))])
       .sort(([x], [y]) => (x < y ? -1 : 1));
-    return JSON.stringify([c.layout, c.groupBy, filters, c.sortBy === 'created' ? 'created' : 'updated']);
+    return JSON.stringify([c.layout, c.groupBy, filters, c.sortBy === 'created' ? 'created' : 'updated', c.noteType ?? 'all']);
   };
   return key(a) === key(b);
 }

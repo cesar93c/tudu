@@ -507,3 +507,60 @@ test('the open note deleted elsewhere is reported once and kept; forgetNote drop
   assert.deepEqual(store.data.notes, []);
   assert.deepEqual(await folder.list(), []);
 });
+
+// ---- Meetings recorded by Yogurt (meetings.js) -----------------------------------
+
+const yogurtMeeting = `---\nyogurt-id: mtg-1\ndate: 2026-12-21T14:00\nend: 2026-12-21T14:45\n---\n\n# Kickoff\n\nDecember 21, 2026\n\n## Summary\n\n- Brief on Friday\n\n## Transcript\n\n**Ana** (00:01)\n\nHi.\n`;
+
+test('a Yogurt meeting file is never rewritten, even when fields it uses change', async () => {
+  const folder = new FakeDir();
+  const withProject = yogurtMeeting.replace('end: 2026-12-21T14:45', 'end: 2026-12-21T14:45\nproject: ClientX');
+  await folder.write('notes/2026-12-21 1400 Kickoff.md', withProject);
+  const store = await connected(folder);
+  store.update((data) => {
+    const project = data.fields.find((f) => f.id === 'project');
+    project.options[0].label = 'Client X renamed'; // would rewrite every note using it
+    data.notes[0].pinned = true;
+    addNote(data, { title: 'Other' }).body = 'x';
+  });
+  await store.settled();
+  assert.equal(await folder.read('notes/2026-12-21 1400 Kickoff.md'), withProject);
+  assert.deepEqual(await folder.list(), ['2026-12-21 1400 Kickoff.md', 'Other.md']);
+});
+
+test('deleting a Yogurt meeting file removes it, and Undo writes it back', async () => {
+  const folder = new FakeDir();
+  await folder.write('notes/2026-12-21 1400 Kickoff.md', yogurtMeeting);
+  const store = await connected(folder);
+  const copy = structuredClone(store.data.notes[0]);
+  store.update((data) => removeNote(data, copy.id));
+  await store.settled();
+  assert.deepEqual(await folder.list(), []);
+  store.update((data) => data.notes.push(copy));
+  await store.settled();
+  assert.equal(await folder.read('notes/2026-12-21 1400 Kickoff.md'), yogurtMeeting, 'exactly as Yogurt wrote it');
+});
+
+test('a pasted transcript is saved next to the note’s images and read back', async () => {
+  const folder = new FakeDir();
+  const store = await connected(folder);
+  let note;
+  store.update((data) => {
+    note = addNote(data, { title: 'Kickoff ClientX' });
+    note.body = 'mine';
+  });
+  await store.settled();
+  const path = await store.saveTranscript(note, '**Ana** (00:01)\n\nHola\n');
+  assert.equal(path, 'attachments/kickoff-clientx-transcript.md');
+  assert.equal(await store.readAttachmentText(path), '**Ana** (00:01)\n\nHola\n');
+  // Replacing it again keeps the same file; a second note gets a name of its own.
+  note.transcript = path;
+  assert.equal(await store.saveTranscript(note, 'v2'), path);
+  assert.equal(await (await folder.read('notes/attachments/kickoff-clientx-transcript.md')).text(), 'v2');
+  let other;
+  store.update((data) => (other = addNote(data, { title: 'Kickoff ClientX' })));
+  await store.settled();
+  assert.equal(await store.saveTranscript({ ...other, file: null }, 'x'), 'attachments/kickoff-clientx-transcript-2.md');
+  assert.equal(await store.readAttachmentText('attachments/missing.md'), null);
+  assert.equal(await store.readAttachmentText('../todos.json'), null);
+});

@@ -17,6 +17,7 @@ import { renderTasks } from './ui/task-list.js';
 import { createNote, renderNotes } from './ui/note-list.js';
 import { closeNote, flushNotePanel, isNoteEditing, keepNoteFocus, openNote, openNoteId, refreshNote, windowNote } from './ui/note-panel.js';
 import { renderWindowState, setupWindows } from './ui/note-window.js';
+import { noteToOpen } from './ui/meeting.js';
 import { setTheme } from './ui/theme.js';
 import { getNote, removeNote } from './notes.js';
 import { noteIdFromSearch } from './windows.js';
@@ -152,9 +153,21 @@ const ctx = {
    * @param {string} noteId @param {{ focusBody?: boolean }} [options]
    */
   openNote(noteId, options) {
-    if (!windowNoteId && windows.has(noteId)) return void windows.open(noteId);
-    openNote(ctx, noteId, options);
+    // A meeting recorded by Yogurt that isn't joined to a note opens the user's note for it.
+    const id = noteToOpen(ctx, noteId);
+    if (!windowNoteId && windows.has(id)) return void windows.open(id);
+    openNote(ctx, id, options);
   },
+
+  /** Opens the open note again, so its editor shows a new title or fields (after joining a meeting). @param {string} noteId */
+  reopenNote(noteId) {
+    closeNote(ctx, { restoreFocus: false });
+    if (windowNoteId) render();
+    else ctx.openNote(noteId);
+  },
+
+  /** Sends the open note's last keystrokes to the store. */
+  flushNote: () => flushNotePanel(),
 
   /** The id of the note open in this window (or null). */
   openNoteId: () => openNoteId(),
@@ -171,6 +184,8 @@ const ctx = {
    */
   openNoteWindow(noteId) {
     if (!windows.supported()) return ctx.openNote(noteId);
+    // A meeting on its own: its window shows the user's note for it (saved now, the window reads files).
+    noteId = noteToOpen(ctx, noteId, { keep: true });
     // A new note nothing was written in yet becomes a real note: the window reads it from its file.
     if (getNote(store.data, noteId)?.draft) {
       store.update((data) => {

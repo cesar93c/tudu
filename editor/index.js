@@ -646,9 +646,12 @@ function suggestionPopup(editorDom) {
  *   folded?: string[],
  *   onFold?: (headings: string[]) => void,
  *   onZoom?: (step: -1 | 0 | 1) => void,
+ *   editable?: boolean,
+ *   label?: string,
  * }} options
  *   folded / onFold: the headings whose sections are collapsed (a view setting the app keeps);
  *   onZoom: ⇧⌘. bigger, ⇧⌘, smaller, ⇧⌘0 default text size.
+ *   editable: false shows the text read-only (a meeting's summary or transcript); label names it.
  */
 export function createNoteEditor(options) {
   let changeTimer = 0;
@@ -762,8 +765,10 @@ export function createNoteEditor(options) {
     return true;
   }
 
+  const editable = options.editable !== false;
   editor = new Editor({
     element: options.element,
+    editable,
     // NoteClipboard writes the plain text instead.
     enableCoreExtensions: { clipboardTextSerializer: false },
     extensions: [
@@ -803,7 +808,13 @@ export function createNoteEditor(options) {
       }),
     ],
     editorProps: {
-      attributes: { class: 'note-body', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Note text', spellcheck: 'true' },
+      attributes: {
+        class: editable ? 'note-body' : 'note-body note-readonly',
+        role: 'textbox',
+        'aria-multiline': 'true',
+        'aria-label': options.label ?? 'Note text',
+        ...(editable ? { spellcheck: 'true' } : { 'aria-readonly': 'true' }),
+      },
       handlePaste: (_view, event) => {
         const files = [...(event.clipboardData?.files ?? [])];
         if (!files.some((f) => f.type.startsWith('image/'))) return false;

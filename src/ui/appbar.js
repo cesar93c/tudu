@@ -3,6 +3,7 @@
 
 import { removeView } from '../model.js';
 import { countTasks, viewsOf } from '../query.js';
+import { listedNotes, meetingsOf } from './meeting.js';
 import { folderSupported } from '../storage.js';
 import { fill, h, icon } from './dom.js';
 import { storageLabel, storageNeedsAttention, storageTone } from './settings-dialog.js';
@@ -56,7 +57,7 @@ export function renderSideSwitch(el, ctx) {
       'div',
       { class: 'side-tabs', role: 'tablist', 'aria-label': 'Tasks or notes' },
       tab('tasks', 'Tasks', countTasks(store.data, all('tasks'), today)),
-      tab('notes', 'Notes', store.data.notes.length),
+      tab('notes', 'Notes', meetingsOf(ctx).listed().length),
     ),
   );
 }
@@ -88,7 +89,8 @@ function openViews(anchor, ctx) {
   const { store, ui } = ctx;
   const today = ctx.today();
   const notes = ui.side === 'notes';
-  const count = (config) => countTasks(store.data, config, today, notes ? store.data.notes : store.data.tasks);
+  // Notes: a meeting counts once, and Filters › Type applies (see meeting.js).
+  const count = (config) => countTasks(store.data, config, today, notes ? listedNotes(ctx, config) : store.data.tasks);
   const [builtin, ...saved] = viewsOf(store.data, ui.side);
   const pick = (id) => {
     closePopover();

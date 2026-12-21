@@ -21,11 +21,15 @@
 //     window records when it wrote todos.json (storage.markTasksWritten), and a window that finds
 //     the file changed that way merges both windows' changes (merge.js) instead.
 //   - A note window (limitNotesTo) writes only its own note's file, besides todos.json.
+//   - A meeting file Yogurt wrote (meetings.js) is never rewritten: Yogurt rewrites it whole when the
+//     meeting changes, so anything TuDú put in it would be lost. (Deleting it is allowed; Undo
+//     writes back the file exactly as it was.)
 
 import { backupName, backupsToRemove } from './backups.js';
+import { yogurtId } from './meetings.js';
 import { mergeData } from './merge.js';
 import { normalizeData, uid } from './model.js';
-import { NOTES_DIR, attachmentName, attachmentsIn, needsRename, noteFromFile, noteToFile, uniqueFileName } from './notes.js';
+import { ATTACHMENTS_DIR, NOTES_DIR, attachmentName, attachmentsIn, needsRename, noteFromFile, noteToFile, slug, uniqueFileName } from './notes.js';
 import * as storage from './storage.js';
 
 const SAVE_DELAY_MS = 400;
@@ -61,6 +65,8 @@ export function createStore(io = storage) {
   const written = new Map();
   /** Per file name (lower case): modified time when last read or written, to notice changes from other apps. */
   const modified = new Map();
+  /** Per note id: the text of a Yogurt meeting file TuDú deleted, written back as it was on Undo. */
+  const deletedMeetings = new Map();
   /** Object URLs of images already shown, by path. */
   const imageUrls = new Map();
   /** Writes run one at a time, in order. */
@@ -170,6 +176,7 @@ export function createStore(io = storage) {
     for (const note of data.notes) {
       if (note.draft) continue; // a new note nothing was written in yet: no file until there is
       if (onlyNoteId && note.id !== onlyNoteId) continue; // another window looks after the others
+      if (yogurtId(note) && written.has(note.id)) continue; // Yogurt's file: never rewritten (see top)
       let file = note.file;
       if (!file || needsRename(note)) {
         onDisk ??= new Set((await io.listNoteFiles(dir())).map((f) => lc(f.name)));
@@ -180,7 +187,9 @@ export function createStore(io = storage) {
         claimed.add(lc(file));
       }
       used.add(lc(file));
-      const text = noteToFile(data, note);
+      const original = yogurtId(note) ? deletedMeetings.get(note.id) : undefined;
+      deletedMeetings.delete(note.id);
+      const text = original ?? noteToFile(data, note);
       const before = written.get(note.id);
       if (before && before.text === text && before.file === file) continue;
       const title = note.title; // the title this file is named after, even if it changes while writing
@@ -192,14 +201,18 @@ export function createStore(io = storage) {
         await io.deleteNoteFile(dir(), before.file);
         modified.delete(lc(before.file));
       }
-      written.set(note.id, { file, text });
+      written.set(note.id, { file, text: original === undefined ? text : noteToFile(data, note) });
       note.file = file;
       note.fileTitle = title;
     }
-    for (const [id, { file }] of written) {
+    for (const [id, { file, text }] of written) {
       if (alive.has(id) || (onlyNoteId && id !== onlyNoteId)) continue;
       written.delete(id);
       if (used.has(lc(file)) || claimed.has(lc(file))) continue; // another note took that name
+      if (/^yogurt-id:/m.test(text.split(/\n---\n/)[0])) {
+        const raw = await io.readNoteFile(dir(), file);
+        if (raw !== null) deletedMeetings.set(id, raw);
+      }
       await io.deleteNoteFile(dir(), file);
       modified.delete(lc(file));
       wrote = true;
@@ -687,6 +700,41 @@ export function createStore(io = storage) {
       const path = `attachments/${name}`;
       imageUrls.set(path, URL.createObjectURL(file));
       return path;
+    },
+
+    /**
+     * Saves a pasted transcript for a note, next to its images: "attachments/<note>-transcript.md".
+     * A note that already has one keeps its file (it's replaced); otherwise a free name is picked.
+     * @param {Note} note @param {string} text @returns {Promise<string>} the path to store in the note
+     */
+    async saveTranscript(note, text) {
+      const name = await enqueue(async () => {
+        const inFolder = notesInFolder && folder;
+        const own = /^attachments\/([^/]+)$/.exec(note.transcript ?? '')?.[1];
+        let chosen = own;
+        if (!chosen) {
+          const taken = inFolder ? await io.listAttachments(dir()) : await io.listLocalAttachments();
+          const base = `${slug(note.file ?? note.title)}-transcript`;
+          chosen = `${base}.md`;
+          for (let n = 2; taken.has(chosen); n++) chosen = `${base}-${n}.md`;
+        }
+        const blob = new Blob([text], { type: 'text/markdown' });
+        if (inFolder) await io.writeAttachment(dir(), chosen, blob);
+        else await io.putLocalAttachment(chosen, blob);
+        return chosen;
+      });
+      return `${ATTACHMENTS_DIR}/${name}`;
+    },
+
+    /**
+     * The text of a file next to the notes' images (a pasted transcript), or null if it's missing.
+     * @param {string} path "attachments/<name>"
+     */
+    async readAttachmentText(path) {
+      const match = /^(?:\.\/)?attachments\/([^/]+)$/.exec(path);
+      if (!match) return null;
+      const blob = notesInFolder && folder ? await io.readAttachment(dir(), match[1]) : await io.getLocalAttachment(match[1]);
+      return blob ? blob.text() : null;
     },
 
     /**

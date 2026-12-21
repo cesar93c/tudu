@@ -126,9 +126,9 @@ export function countTasks(data, config, today, items = data.tasks) {
   return items.filter((t) => matchesView(t, open, data, today)).length;
 }
 
-/** Number of filter values currently selected. @param {ViewConfig} config */
+/** Number of filter values currently selected (Filters › Type counts as one). @param {ViewConfig} config */
 export function activeFilterCount(config) {
-  return Object.values(config.filters ?? {}).reduce((n, values) => n + (values?.length ?? 0), 0);
+  return Object.values(config.filters ?? {}).reduce((n, values) => n + (values?.length ?? 0), 0) + (config.noteType ? 1 : 0);
 }
 
 /**
