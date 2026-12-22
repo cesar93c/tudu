@@ -138,7 +138,8 @@ the server's own backups (below), plus Time Machine/iCloud.
     how many times it appears), and/or changes title, field values and pinned. Header keys TuDú
     doesn't use are kept, as the app does.
 24c. `list_meetings_to_summarize` and `set_meeting_summary`, and the `summarize_meetings` prompt:
-    AI summaries of meetings, see docs/specs/meeting-summaries.md. `get_notes` returns what was
+    AI summaries of meetings, see docs/specs/meeting-summaries.md. The format comes with
+    `list_meetings_to_summarize` too (`mcp/summary-format.js`), for clients that don't show prompts. `get_notes` returns what was
     typed in Yogurt as `typedInYogurt`, with the user's notes, while it isn't in their note yet (the
     app adds it there once; a note Claude starts for a meeting gets it too).
 24b. For a meeting, `append_to_note`, `update_note` and `note_to_tasks` take `part`: "notes"

@@ -8,6 +8,7 @@ import { buildGroups, sortTasks, viewsOf } from '../src/query.js';
 import { normalize, parseQuery, rankItems, snippets } from '../src/search.js';
 import { UserError, clip, fieldFilter, missingFilter, taskOut, tokens, valuesOut } from './common.js';
 import { PARTS, meetingView } from './meetings.js';
+import { meFromGlossary, summaryFormat } from './summary-format.js';
 
 /** @typedef {import('../src/model.js').Data} Data */
 /** @typedef {import('../src/notes.js').Note} Note */
@@ -262,12 +263,13 @@ export const GLOSSARY_TITLE = 'Glosario de reuniones';
 /**
  * The meetings waiting for an AI summary (see docs/specs/meeting-summaries.md): their transcript
  * has never been summarized by TuDú MCP, or changed since. No text, only sizes. Also the user's
- * glossary note (names and terms as they write them), whole, so every summary can use it.
+ * glossary note (names and terms as they write them), whole, so every summary can use it, and the
+ * format to write them in, with the user's name (`me`, else the glossary's "Yo:" line).
  * @param {Data} data @param {string} _today
- * @param {{ glossary?: string, limit?: number }} args
+ * @param {{ glossary?: string, me?: string, limit?: number }} args
  * @param {import('./meetings.js').OwnTexts} [own]
  */
-export function listMeetingsToSummarize(data, _today, { glossary, limit } = {}, own = {}) {
+export function listMeetingsToSummarize(data, _today, { glossary, me, limit } = {}, own = {}) {
   const view = meetingView(data, own);
   const waiting = view
     .listed()
@@ -277,6 +279,7 @@ export function listMeetingsToSummarize(data, _today, { glossary, limit } = {}, 
   const max = limit && limit > 0 ? limit : waiting.length;
   const title = normalize(String(glossary ?? GLOSSARY_TITLE).trim());
   const glossaryNote = view.listed().find((n) => !view.meetingOf(n) && normalize(n.title) === title);
+  const name = String(me ?? '').trim() || (glossaryNote ? meFromGlossary(glossaryNote.body) : null);
   return {
     total: waiting.length,
     transcriptTokens: waiting.reduce((sum, m) => sum + tokens(m.shown?.transcript ?? ''), 0),
@@ -296,6 +299,8 @@ export function listMeetingsToSummarize(data, _today, { glossary, limit } = {}, 
     glossary: glossaryNote
       ? { title: glossaryNote.title, markdown: glossaryNote.body }
       : `No glossary: the user can keep one as a TuDú note titled “${glossary ?? GLOSSARY_TITLE}” (names, terms and how they’re written).`,
+    me: name ?? `Unknown: the user's action items get no @Name. They can add a line “Yo: Name” to the glossary note.`,
+    format: summaryFormat(name),
   };
 }
 

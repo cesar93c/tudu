@@ -10,6 +10,7 @@ import { normalize } from '../src/search.js';
 import { UserError, clip, dateFrom, fieldByName, optionByLabel, valuesText } from './common.js';
 import { AI_SUMMARY_BY, transcriptHash } from '../src/meetings.js';
 import { PARTS, meetingView, noteToChange, ownFile, setOwnCopy } from './meetings.js';
+import { checkSummary } from './summary-format.js';
 
 /** @typedef {import('../src/model.js').Data} Data */
 /** @typedef {import('../src/notes.js').Note} Note */
@@ -383,12 +384,15 @@ function noteToTasks(data, { id, items, part }, ctx) {
  * Writes an AI summary of a meeting (docs/specs/meeting-summaries.md): it replaces the summary the
  * meeting shows (Yogurt's, an earlier AI one, or one the user edited), saved as the user's copy,
  * with the mark (who wrote it, of which transcript, when). A title only replaces one that's blank
- * or generic: the prompt decides that and passes it only then. Yogurt's file isn't changed.
+ * or generic: the prompt decides that and passes it only then. Yogurt's file isn't changed. A summary
+ * not in the format (summary-format.js) is refused; action items off the format are pointed out.
  * @param {Data} data @param {{ id: string, markdown: string, title?: string }} args @param {Ctx} ctx
  */
 function setMeetingSummary(data, { id, markdown, title }, ctx) {
   const text = String(markdown ?? '').trim();
   if (!text) throw new UserError('The summary is empty.');
+  const check = checkSummary(text);
+  if (check.error) throw new UserError(`${check.error} Nothing was prepared.`);
   const asked = noteById(data, id);
   const view = meetingView(data, ctx.own ?? {});
   const before = view.meetingOf(view.resolve(asked));
@@ -413,6 +417,7 @@ function setMeetingSummary(data, { id, markdown, title }, ctx) {
       `Meeting ${quote(before.meeting.title || note.title)}: AI summary, replacing ${replaced}`,
       ...(started ? ['  (Starts the user’s note for this meeting, joined to it: Yogurt’s file is never changed.)'] : []),
       ...lines,
+      ...check.notes.map((n) => `  Check: ${n}`),
       ...bodyPreview(text),
     ],
     notes: [note.id],

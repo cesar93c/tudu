@@ -67,8 +67,17 @@ Given by the user on 2026-12-22, with these additions they agreed to. The full t
   the transcript time.
 - A recording with no real content gets one line, and is marked so it isn't tried again.
 - `##` for the sections, `###` per topic.
-- The user's name comes from the prompt's `me` argument, not from the code (the repository is
-  public).
+- The user's name comes from a `Yo: Name` line in the glossary note, or the prompt's `me`
+  argument for one run, never from the code (the repository is public).
+
+**One format, for every client** (2026-12-22, after a run from Codex ignored it): MCP clients
+such as Codex don't show prompts to the model, so an assistant could list, read and write summaries
+without ever seeing the format. The format now lives in `mcp/summary-format.js` and comes with
+`list_meetings_to_summarize` (`format`, with the user's name as `me`); the prompt only gives the
+steps. `set_meeting_summary` refuses a summary without exactly six `##` sections (unless it is one
+line, for a recording with no content), and points out checklist items in the fifth section that
+aren't `- [ ] Action — Owner — Due date (mm:ss)` without refusing them. Section headings aren't
+checked by name, since they are in the conversation's language.
 
 **Glossary:** a TuDú note of the user's, titled "Glosario de reuniones" (another title with the
 `glossary` argument), one term per line. `list_meetings_to_summarize` returns it whole, and the
@@ -100,6 +109,14 @@ them as part of the user's notes (or as `typedInYogurt` while the note hasn't be
    `parts: ["transcript"]`), write the summary in the format above, prepare `set_meeting_summary`
    for each, and apply them together.
 6. Header keys TuDú adds are kept by other apps and by the app. Notes without them load as before.
+
+11. `list_meetings_to_summarize` returns `format` (the whole format, with the user's `@Name` when
+    known) and `me` (the `me` argument, else the glossary's `Yo:` line, else "Unknown"). The prompt
+    passes `me` on and doesn't repeat the format.
+12. `set_meeting_summary` refuses a summary with other than six `##` sections (code blocks
+    excepted) or several paragraphs without them, with an error naming what it found and where the
+    format is; one line without headings is accepted. Off-format action items appear as a "Check:"
+    line in the change summary.
 
 ### App
 

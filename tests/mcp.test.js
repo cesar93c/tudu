@@ -10,6 +10,7 @@ import { addNote } from '../src/notes.js';
 import { createServer, folderFrom } from '../mcp/server.js';
 import { checklistItems } from '../mcp/changes.js';
 import { runView, sectionsOf } from '../mcp/read.js';
+import { checkSummary, meFromGlossary, summaryFormat } from '../mcp/summary-format.js';
 import { commit, fileId, loadFolder, plannedWrites } from '../mcp/folder.js';
 
 const today = '2026-12-05';
@@ -517,6 +518,10 @@ test('the connector refuses to write a Yogurt meeting file', () => {
   rmSync(root, { recursive: true });
 });
 
+/** A summary in the format: six sections, the TL;DR given. @param {string} tldr */
+const sixSections = (tldr) =>
+  `## Participantes\n- Ana — High — se presenta\n\n## TL;DR\n${tldr}\n\n## Resumen por tema\n### Presupuesto\nSe revisó.\n\n## Decisiones\n- Ninguna.\n\n## Acciones y próximos pasos\n- [ ] Mandar el brief — Ana — 2026-12-07 (03:10)\n\n## Preguntas abiertas y riesgos\n- Ninguna.`;
+
 test('AI summaries: list what waits, write with the mark, list again when the transcript changes', async () => {
   const root = makeMeetingFolder();
   const yogurt2 = read(root, 'notes/2026-12-04 1600 Retro.md');
@@ -543,9 +548,9 @@ test('AI summaries: list what waits, write with the mark, list again when the tr
   assert.equal(read1.typedInYogurt, undefined, 'this meeting has none');
 
   const retroId = listed.meetings.find((m) => m.title === 'Retro').id;
-  const kickoff = await tool('set_meeting_summary', { id: 'n-mine', markdown: '## TL;DR\nPresupuesto aprobado.' });
+  const kickoff = await tool('set_meeting_summary', { id: 'n-mine', markdown: sixSections('Presupuesto aprobado.') });
   assert.match(kickoff.text, /AI summary, replacing the summary the user edited/);
-  const retro = await tool('set_meeting_summary', { id: retroId, markdown: '## TL;DR\nRetro del mes.', title: 'Retro de diciembre' });
+  const retro = await tool('set_meeting_summary', { id: retroId, markdown: sixSections('Retro del mes.'), title: 'Retro de diciembre' });
   assert.match(retro.text, /replacing Yogurt’s summary/);
   assert.match(retro.text, /Starts the user’s note/);
   assert.match(retro.text, /Title: “Retro” → “Retro de diciembre”/);
@@ -554,7 +559,7 @@ test('AI summaries: list what waits, write with the mark, list again when the tr
   assert.ok(!(await tool('apply_changes', { ids: [changeId(kickoff.text), changeId(retro.text)] })).isError);
 
   assert.equal(read(root, 'notes/2026-12-04 1600 Retro.md'), yogurt2, 'Yogurt’s file untouched');
-  assert.equal(read(root, 'notes/attachments/kickoff-call-summary.md'), '## TL;DR\nPresupuesto aprobado.\n');
+  assert.equal(read(root, 'notes/attachments/kickoff-call-summary.md'), `${sixSections('Presupuesto aprobado.')}\n`);
   const mine = read(root, 'notes/Kickoff call.md');
   assert.match(mine, /^summary-by: tudu-mcp$/m);
   assert.match(mine, /^summary-of: "?[0-9a-f]{8}"?$/m);
@@ -562,10 +567,10 @@ test('AI summaries: list what waits, write with the mark, list again when the tr
   const retroNote = read(root, 'notes/Retro de diciembre.md');
   assert.match(retroNote, /^meeting: mtg-2$/m);
   assert.match(retroNote, /^summary: attachments\/retro-de-diciembre-summary\.md$/m);
-  assert.equal(read(root, 'notes/attachments/retro-de-diciembre-summary.md'), '## TL;DR\nRetro del mes.\n');
+  assert.equal(read(root, 'notes/attachments/retro-de-diciembre-summary.md'), `${sixSections('Retro del mes.')}\n`);
   assert.equal((await tool('list_meetings_to_summarize')).json().total, 0, 'nothing waits any more');
   const [summarized] = (await tool('get_notes', { ids: ['n-mine'] })).json().notes;
-  assert.equal(summarized.summary, '## TL;DR\nPresupuesto aprobado.\n');
+  assert.equal(summarized.summary, `${sixSections('Presupuesto aprobado.')}\n`);
   assert.match(summarized.meeting.summary.from, /^AI/);
 
   // Editing the summary by hand keeps the mark; a changed transcript lists the meeting again.
@@ -583,14 +588,68 @@ test('AI summaries: list what waits, write with the mark, list again when the tr
   utimesSync(join(root, 'notes', '2026-12-04 1400 Kickoff call.md'), new Date(), new Date(Date.now() + 5000));
   assert.match((await tool('apply_changes', { ids: [changeId(stale.text)] })).text, /changed since/);
 
-  // The prompt: the steps and the user's format, with their name.
+  // The prompt: the steps, passing the user's name on; the format comes with the list.
   const prompt = (await call('prompts/get', { name: 'summarize_meetings', arguments: { me: 'Cesar' } })).result.messages[0].content.text;
-  assert.match(prompt, /list_meetings_to_summarize/);
-  assert.match(prompt, /`@Cesar`/);
-  assert.match(prompt, /Room speaker 1/);
-  assert.match(prompt, /## Summary structure/);
-  assert.doesNotMatch((await call('prompts/get', { name: 'summarize_meetings' })).result.messages[0].content.text, /`@/, 'no name: no @ tags');
+  assert.match(prompt, /`list_meetings_to_summarize` with me: "Cesar"/);
+  assert.match(prompt, /`format`/);
+  assert.doesNotMatch(prompt, /## Summary structure/, 'the format is given once, by the list');
+  assert.doesNotMatch((await call('prompts/get', { name: 'summarize_meetings' })).result.messages[0].content.text, /with me:/);
   rmSync(root, { recursive: true });
+});
+
+test('AI summaries: the list gives the format and the user’s name; a summary off the format is refused', async () => {
+  const root = makeMeetingFolder();
+  const { tool } = await connect(root);
+
+  // Without a glossary: the format, with owners as plain text.
+  const bare = (await tool('list_meetings_to_summarize')).json();
+  assert.match(bare.format, /## Summary structure/);
+  assert.match(bare.format, /Room speaker 1/);
+  assert.match(bare.format, /plain text \(no @\)/);
+  assert.match(bare.me, /^Unknown/);
+
+  // The glossary's "Yo:" line names the user; an argument wins over it.
+  writeFileSync(join(root, 'notes', 'Glosario de reuniones.md'), '---\nid: n-glossary\ntitle: Glosario de reuniones\n---\n\nYo: Cesar Requena\nR/GA — se escribe así\n');
+  const named = (await tool('list_meetings_to_summarize')).json();
+  assert.equal(named.me, 'Cesar Requena');
+  assert.match(named.format, /`@Cesar_Requena`/);
+  assert.equal((await tool('list_meetings_to_summarize', { me: 'Ana' })).json().me, 'Ana');
+
+  // Refused: not the six sections. Allowed: one line for a recording with no content.
+  const one = await tool('set_meeting_summary', { id: 'n-mine', markdown: '## TL;DR\nPresupuesto aprobado.' });
+  assert.ok(one.isError);
+  assert.match(one.text, /exactly six “##” sections.*it has 1: “TL;DR”/);
+  assert.match(one.text, /Nothing was prepared/);
+  const loose = await tool('set_meeting_summary', { id: 'n-mine', markdown: 'Hablamos del presupuesto.\n\nAna manda el brief.' });
+  assert.ok(loose.isError);
+  assert.match(loose.text, /none of the six/);
+  assert.ok(!(await tool('set_meeting_summary', { id: 'n-mine', markdown: 'Grabación de prueba, sin contenido.' })).isError);
+
+  // An action item off the format is pointed out, not refused.
+  const off = await tool('set_meeting_summary', { id: 'n-mine', markdown: sixSections('Ok.').replace('— Ana — 2026-12-07 (03:10)', '(Ana)') });
+  assert.ok(!off.isError, off.text);
+  assert.match(off.text, /Check: 1 action item not in the form “- \[ \] Action — Owner — Due date \(mm:ss\)”: “Mandar el brief \(Ana\)”/);
+  assert.doesNotMatch((await tool('set_meeting_summary', { id: 'n-mine', markdown: sixSections('Ok.') })).text, /Check:/);
+  rmSync(root, { recursive: true });
+});
+
+test('summary format: the user’s name from the glossary, and the check', () => {
+  assert.equal(meFromGlossary('R/GA — así\nYo: Cesar\n'), 'Cesar');
+  assert.equal(meFromGlossary('- **Yo:** Cesar Requena'), 'Cesar Requena');
+  assert.equal(meFromGlossary('Mi nombre: Ana'), 'Ana');
+  assert.equal(meFromGlossary('Yogurt: la app que graba\nyo — pronombre'), null);
+  assert.equal(meFromGlossary(''), null);
+  assert.doesNotMatch(summaryFormat(null), /`@/);
+  assert.match(summaryFormat('Cesar'), /When the owner is Cesar, write it as `@Cesar`/);
+
+  assert.deepEqual(checkSummary(sixSections('Ok.')), { error: null, notes: [] });
+  assert.equal(checkSummary('Una línea.').error, null);
+  assert.match(String(checkSummary(`${sixSections('Ok.')}\n\n## Extra\nx`).error), /it has 7/);
+  // "##" inside a code block isn't a section; "###" topics aren't either.
+  assert.equal(checkSummary(sixSections('```\n## no\n```')).error, null);
+  // Several transcript times, and owners with @, are fine.
+  const items = sixSections('Ok.').replace('- [ ] Mandar el brief — Ana — 2026-12-07 (03:10)', '- [ ] Mandar el brief — @Cesar — No agreed date (03:10, 1:02:15)\n- [ ] Llamar\n- Proposed: algo');
+  assert.deepEqual(checkSummary(items).notes, ['1 action item not in the form “- [ ] Action — Owner — Due date (mm:ss)”: “Llamar”']);
 });
 
 test('notes typed in Yogurt come with the user’s notes', async () => {
