@@ -4,10 +4,11 @@
 // List: a meeting not joined to a note shows with a microphone and its time, and suggests joining
 // the note created during it. Open note: a note joined to a meeting has tabs (My notes · Summary ·
 // Transcript); a plain note created during a meeting shows a bar suggesting to join it, and every
-// plain note has a microphone button to join one. The transcript can be replaced by pasted text.
+// plain note has a microphone button to join one. Summary and Transcript can be edited (the user's
+// own copy is saved; Yogurt's file never changes), and the transcript replaced by pasted text.
 
 import { getNote } from '../notes.js';
-import { candidatesFor, joinMeeting, joinableMeetings, meetingIndex, meetingSearchText, pastedTranscript, separateMeeting, startMeetingNote, suggestionForNote, turnDown, yogurtId } from '../meetings.js';
+import { candidatesFor, joinMeeting, joinableMeetings, meetingIndex, meetingSearchText, pastedTranscript, summaryText, separateMeeting, startMeetingNote, suggestionForNote, turnDown, yogurtId } from '../meetings.js';
 import { fill, h, icon } from './dom.js';
 import { closePopover, menuButtonAttrs, openPopover } from './popover.js';
 
@@ -15,17 +16,24 @@ import { closePopover, menuButtonAttrs, openPopover } from './popover.js';
 /** @typedef {import('../meetings.js').Meeting} Meeting */
 /** @typedef {ReturnType<typeof meetingIndex>} MeetingIndex */
 
-/** Pasted transcripts already read, by path ("attachments/x-transcript.md"); null: missing file. */
-const pasted = new Map();
+/**
+ * The user's own summaries and transcripts (edited, or a transcript pasted) already read, by path
+ * ("attachments/x-transcript.md"); null: missing file. Kept up to date as they're edited.
+ */
+const ownCopies = new Map();
 /** Paths being read now. */
 const reading = new Set();
+/** Per path: bumped when a copy changes other than by typing in it (Replace…), so the editor reloads it. */
+const versions = new Map();
+const ownKey = (path) => `${path}#${versions.get(path) ?? 0}`;
 
 /**
- * The text of a pasted transcript if it's been read; otherwise starts reading it and re-renders once
- * it's in. @returns {string | null | undefined} undefined while it loads, null if the file is missing
+ * The text of the user's own summary or transcript if it's been read; otherwise starts reading it
+ * and re-renders once it's in. @returns {string | null | undefined} undefined while it loads, null
+ * if the file is missing
  */
-function pastedText(ctx, path) {
-  if (pasted.has(path)) return pasted.get(path);
+function ownText(ctx, path) {
+  if (ownCopies.has(path)) return ownCopies.get(path);
   if (!reading.has(path)) {
     reading.add(path);
     ctx.store
@@ -33,12 +41,19 @@ function pastedText(ctx, path) {
       .catch(() => null)
       .then((text) => {
         reading.delete(path);
-        pasted.set(path, text);
+        // An edit saved while it was being read is newer: keep that.
+        if (!ownCopies.has(path)) ownCopies.set(path, text);
         ctx.render();
       });
   }
   return undefined;
 }
+
+/** The user's copy of a meeting's summary or transcript, if the note has one and it's been read. */
+export const ownOf = (ctx, note, kind) => {
+  const text = note[kind] ? ownText(ctx, note[kind]) : null;
+  return typeof text === 'string' ? text : null;
+};
 
 /** Meetings in the current notes (built once per render). */
 export function meetingsOf(ctx) {
@@ -56,7 +71,7 @@ export function listedNotes(ctx, config, index = meetingsOf(ctx)) {
     if (config.noteType === 'meetings' && !meeting) return false;
     if (config.noteType === 'notes' && meeting) return false;
     if (meeting && !yogurtId(note)) {
-      const text = meetingSearchText(meeting, note.transcript ? pastedText(ctx, note.transcript) : null);
+      const text = meetingSearchText(meeting, { summary: ownOf(ctx, note, 'summary'), transcript: ownOf(ctx, note, 'transcript') });
       // Not part of the note (never saved): see textsOf in search.js.
       Object.defineProperty(note, 'searchText', { value: text, configurable: true, writable: true, enumerable: false });
     }
@@ -114,13 +129,13 @@ export function meetingChip(meeting, today) {
 // ---- Joining -------------------------------------------------------------------
 
 /** What joining or separating changes in a note, to put it back on Undo. @param {Note} note */
-const snapshot = (note) => structuredClone({ title: note.title, values: note.values, meeting: note.meeting, transcript: note.transcript, notMeeting: note.notMeeting });
+const snapshot = (note) => structuredClone({ title: note.title, values: note.values, meeting: note.meeting, summary: note.summary, transcript: note.transcript, notMeeting: note.notMeeting });
 
 /** @param {Note} note @param {ReturnType<typeof snapshot>} saved */
 function restore(note, saved) {
   note.title = saved.title;
   note.values = saved.values;
-  for (const key of /** @type {const} */ (['meeting', 'transcript', 'notMeeting'])) {
+  for (const key of /** @type {const} */ (['meeting', 'summary', 'transcript', 'notMeeting'])) {
     if (saved[key] === undefined) delete note[key];
     else /** @type {any} */ (note)[key] = saved[key];
   }
@@ -279,9 +294,10 @@ export function joinButton(ctx, noteId, mode) {
 
 /**
  * @typedef {{ tab: 'mine' | 'summary' | 'transcript', tabs: HTMLElement | null, shown: string,
- *   api: any, seq: number }} MeetingState
- *   (`shown`: what the Summary/Transcript panel shows now, so it's only redrawn when that changes.
- *   `api`: its read-only editor. `seq`: bumped on each redraw, so a slow editor load can't land late.)
+ *   headShown: string, api: any, seq: number, headEl?: HTMLElement, bodyEl?: HTMLElement }} MeetingState
+ *   (`shown`: what the Summary/Transcript editor shows now, so it's only rebuilt when that changes;
+ *   `headShown`: likewise for the line above it. `api`: its editor. `seq`: bumped on each rebuild,
+ *   so a slow editor load can't land late.)
  */
 
 /** The parts of an open note this module fills, in the order they appear. */
@@ -315,7 +331,7 @@ export function refreshMeetingParts(ctx, state, note, parts) {
   const index = meetingsOf(ctx);
   const meeting = index.meetingOf(note);
   /** @type {MeetingState} */
-  const ui = (state.meeting ??= { tab: 'mine', tabs: null, shown: '', api: null, seq: 0 });
+  const ui = (state.meeting ??= { tab: 'mine', tabs: null, shown: '', headShown: '', api: null, seq: 0 });
 
   if (!meeting) {
     // A plain note: maybe a suggestion, and no tabs.
@@ -340,7 +356,7 @@ export function refreshMeetingParts(ctx, state, note, parts) {
     tab.setAttribute('tabindex', selected ? '0' : '-1');
   });
   showPanel(ui, parts);
-  if (ui.tab !== 'mine') renderExtra(ctx, ui, note, meeting, parts.extra);
+  if (ui.tab !== 'mine') renderExtra(ctx, state, note, meeting, parts.extra);
 }
 
 /** My notes shows the editor (and its height bar); the other tabs the read-only panel. */
@@ -361,6 +377,7 @@ function showPanel(ui, parts) {
     ui.api?.destroy();
     ui.api = null;
     ui.shown = '';
+    ui.headShown = '';
     parts.extra.replaceChildren();
   }
 }
@@ -442,73 +459,164 @@ function suggestionBar(ctx, note, meeting, file) {
   );
 }
 
-/** The Summary or Transcript panel: a line about where it comes from, then the text, read-only. */
-function renderExtra(ctx, ui, note, meeting, el) {
-  let head = null;
-  let markdown = '';
-  let empty = '';
-  let label = '';
-  if (ui.tab === 'summary') {
-    label = 'Summary';
-    markdown = meeting.summary;
-    if (meeting.yogurtNotes) markdown += `${markdown ? '\n\n' : ''}## Notes typed in Yogurt\n\n${meeting.yogurtNotes}`;
-    empty = 'No summary yet. Yogurt writes it after the meeting.';
-    if (note.transcript) head = h('p', { class: 'muted small note-extra-head' }, 'Written by Yogurt from its own transcript, not the pasted one.');
+/**
+ * What Copy copies of an open note joined to a meeting: its Summary and Transcript after My notes
+ * (as shown: the user's own copies, or Yogurt's while they load or when they're missing), and the
+ * Summary/Transcript tab's read-only editor when that tab is showing, so a selection there is what's
+ * copied. Null for a plain note.
+ * @param {any} state the open note (note-panel.js) @param {Note} note
+ */
+export function meetingCopy(ctx, state, note) {
+  const meeting = meetingsOf(ctx).meetingOf(note);
+  if (!meeting) return null;
+  return {
+    bodyHeading: 'My notes',
+    sections: [
+      { heading: 'Summary', markdown: ownOf(ctx, note, 'summary') ?? summaryText(meeting) },
+      { heading: 'Transcript', markdown: ownOf(ctx, note, 'transcript') ?? meeting.transcript },
+    ],
+    shown: state?.meeting?.tab !== 'mine' ? state?.meeting?.api ?? null : null,
+  };
+}
+
+const NAMES = { summary: 'summary', transcript: 'transcript' };
+
+/**
+ * The Summary or Transcript panel: a line about where the text comes from, then the text, edited
+ * in the note's editor. The first change saves the user's own copy (Yogurt's file never changes);
+ * "Use Yogurt’s …" goes back to Yogurt's, with Undo. A Yogurt file opened as it is stays read-only.
+ * @param {any} state the open note (note-panel.js)
+ */
+function renderExtra(ctx, state, note, meeting, el) {
+  const ui = /** @type {MeetingState} */ (state.meeting);
+  const kind = /** @type {'summary' | 'transcript'} */ (ui.tab);
+  const name = NAMES[kind];
+  const path = note[kind];
+  const own = path ? ownText(ctx, path) : null;
+  const yogurt = kind === 'summary' ? summaryText(meeting) : meeting.transcript;
+  const editable = !yogurtId(note) && Boolean(state.kit);
+  const replace =
+    kind === 'transcript' && editable ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => openReplaceDialog(ctx, note.id) }, 'Replace…') : null;
+  const back = h('button', { type: 'button', class: 'quiet-link', onclick: () => useYogurts(ctx, note.id, kind) }, `Use Yogurt’s ${name}`);
+
+  /** @type {'own' | 'yogurt' | 'loading'} */
+  let source = 'yogurt';
+  let head;
+  if (path && own === undefined) {
+    source = 'loading';
+    head = h('p', { class: 'muted small note-extra-head', role: 'status' }, `Loading your ${name}…`);
+  } else if (path && own === null) {
+    head = h('div', { class: 'note-extra-head' }, h('p', { class: 'banner banner-error small' }, `Your ${name} (${path}) is missing, so this is Yogurt’s.`), replace, back);
+  } else if (path) {
+    source = 'own';
+    head = h('div', { class: 'note-extra-head' }, h('span', { class: 'muted small' }, `Your ${name} · Yogurt’s stays as it was`), replace, back);
   } else {
-    label = 'Transcript';
-    const own = note.transcript ? pastedText(ctx, note.transcript) : null;
-    const replace = !yogurtId(note) ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => openReplaceDialog(ctx, note.id) }, 'Replace…') : null;
-    if (note.transcript && own === undefined) {
-      head = h('p', { class: 'muted small note-extra-head', role: 'status' }, 'Loading the pasted transcript…');
-    } else if (note.transcript && own === null) {
-      head = h('div', { class: 'note-extra-head' }, h('p', { class: 'banner banner-error small' }, `The pasted transcript (${note.transcript}) is missing, so this is Yogurt’s.`), replace);
-      markdown = meeting.transcript;
-    } else if (note.transcript) {
-      head = h(
-        'div',
-        { class: 'note-extra-head' },
-        h('span', { class: 'muted small' }, 'Pasted transcript'),
-        replace,
-        h('button', { type: 'button', class: 'quiet-link', onclick: () => useYogurtTranscript(ctx, note.id) }, 'Use Yogurt’s transcript'),
-      );
-      markdown = /** @type {string} */ (own);
-    } else {
-      head = h('div', { class: 'note-extra-head' }, h('span', { class: 'muted small' }, 'From Yogurt'), replace);
-      markdown = meeting.transcript;
-    }
-    empty = 'No transcript in this meeting.';
+    const from = editable ? 'From Yogurt · your changes are saved as your own copy' : 'From Yogurt';
+    head = h(
+      'div',
+      { class: 'note-extra-head' },
+      h('span', { class: 'muted small' }, from),
+      replace,
+      kind === 'summary' && note.transcript ? h('span', { class: 'muted small' }, 'Written by Yogurt from its own transcript, not yours.') : null,
+    );
   }
-  const key = `${ui.tab}\n${note.transcript ?? ''}\n${head?.textContent ?? ''}\n${markdown}`;
-  if (ui.shown === key && el.childElementCount) return;
+  const markdown = source === 'own' ? /** @type {string} */ (own) : source === 'yogurt' ? yogurt : '';
+
+  if (!ui.headEl || ui.headEl.parentElement !== el) {
+    ui.headEl = h('div');
+    ui.bodyEl = h('div', { class: 'note-extra-body' });
+    fill(el, ui.headEl, ui.bodyEl);
+    ui.headShown = '';
+    ui.shown = '';
+  }
+  const headKey = `${kind}\n${head.textContent}`;
+  if (ui.headShown !== headKey) {
+    ui.headShown = headKey;
+    fill(ui.headEl, head);
+  }
+
+  const key = editorKey(kind, source, source === 'own' ? ownKey(path) : markdown, editable);
+  if (ui.shown === key) return;
   ui.shown = key;
   ui.api?.destroy();
   ui.api = null;
   const seq = ++ui.seq;
-  const host = h('div', { class: `note-extra-text note-extra-${ui.tab}` });
-  fill(el, head, markdown.trim() ? host : h('p', { class: 'muted note-extra-empty' }, empty));
-  if (!markdown.trim()) return;
+  if (source === 'loading') return fill(ui.bodyEl);
+  if (!markdown.trim() && !editable) return fill(ui.bodyEl, h('p', { class: 'muted note-extra-empty' }, kind === 'summary' ? 'No summary yet. Yogurt writes it after the meeting.' : 'No transcript in this meeting.'));
+  const host = h('div', { class: `note-extra-text note-extra-${kind}` });
+  fill(ui.bodyEl, host);
+  const save = (text) => saveOwn(ctx, state, note.id, kind, text);
   import('../../vendor/editor.js')
     .then(({ createNoteEditor }) => {
       if (ui.seq !== seq || !host.isConnected) return;
-      ui.api = createNoteEditor({
+      const label = kind === 'summary' ? 'Summary' : 'Transcript';
+      if (!editable) {
+        ui.api = createNoteEditor({
+          element: host, title: '', markdown, editable: false, label,
+          onChange: () => {}, suggest: () => [], onTag: () => {}, tagColor: () => null,
+          resolveImage: (src) => ctx.store.imageUrl(src), saveImages: async () => [], askLink: () => null,
+        });
+        return;
+      }
+      let start = null; // the text as it opened, as the editor writes it: an unchanged text isn't saved
+      const api = createNoteEditor({
+        ...state.kit.options(),
         element: host,
         title: '',
         markdown,
-        editable: false,
+        untitled: true,
         label,
-        onChange: () => {},
-        suggest: () => [],
-        onTag: () => {},
-        tagColor: () => null,
-        resolveImage: (src) => ctx.store.imageUrl(src),
-        saveImages: async () => [],
-        askLink: () => null,
+        placeholder: kind === 'summary' ? 'No summary yet. Yogurt writes it after the meeting, or write your own.' : 'No transcript in this meeting. Write or paste one.',
+        onChange: ({ body }) => {
+          if (source !== 'own' && body === start) return;
+          save(body);
+        },
       });
+      start = api.getMarkdown();
+      ui.api = api;
+      host.before(state.kit.toolbar(api, kind));
     })
     .catch(() => {
-      // The editor couldn't load (offline on first use): the Markdown as text.
-      if (ui.seq === seq) fill(host, h('pre', { class: 'note-extra-plain' }, markdown));
+      // The editor couldn't load (offline on first use): the Markdown as text, still editable.
+      if (ui.seq !== seq) return;
+      if (!editable) return fill(host, h('pre', { class: 'note-extra-plain' }, markdown));
+      const id = `note-extra-markdown-${state.mode}-${kind}`;
+      fill(host,
+        h('label', { class: 'visually-hidden', for: id }, `${kind === 'summary' ? 'Summary' : 'Transcript'} (Markdown)`),
+        h('textarea', { id, class: 'note-markdown', rows: '14', value: markdown, oninput: (e) => save(e.target.value) }),
+      );
     });
+}
+
+/** What the panel's editor shows: rebuilt only when this changes. */
+const editorKey = (kind, source, what, editable) => `${kind}\n${source}\n${what ?? ''}\n${editable}`;
+
+/** Saves in order, per note and kind, so the first save's new file is the one later edits replace. */
+const saving = new Map();
+
+/**
+ * Saves the user's own summary or transcript: the first change creates the file (and the note,
+ * if nothing was written in My notes yet), the next ones replace it.
+ * @param {any} state the open note @param {string} noteId @param {'summary' | 'transcript'} kind @param {string} text
+ */
+function saveOwn(ctx, state, noteId, kind, text) {
+  const key = `${noteId}\n${kind}`;
+  const next = (saving.get(key) ?? Promise.resolve())
+    .then(async () => {
+      const note = getNote(ctx.store.data, noteId);
+      if (!note) return;
+      const path = await ctx.store.saveMeetingText(note, kind, text);
+      ownCopies.set(path, text);
+      // The editor already shows this text: it isn't rebuilt when the panel refreshes.
+      const ui = state.meeting;
+      if (ui?.tab === kind && ui.api) ui.shown = editorKey(kind, 'own', ownKey(path), true);
+      // Saved as a change from the open note, like typing in My notes: the list isn't redrawn
+      // under the cursor. The first save also redraws the line above the text ("Your summary").
+      const first = getNote(ctx.store.data, noteId)?.[kind] !== path;
+      state.kit.edit((_data, live) => (live[kind] = path), first);
+    })
+    .catch((error) => ctx.toast(`Couldn’t save your ${NAMES[kind]}: ${error?.message ?? 'unknown error'}`));
+  saving.set(key, next);
 }
 
 // ---- Replacing the transcript --------------------------------------------------
@@ -568,12 +676,13 @@ function openReplaceDialog(ctx, noteId) {
     if (!note) return dialog.close();
     let path;
     try {
-      path = await ctx.store.saveTranscript(note, content);
+      path = await ctx.store.saveMeetingText(note, 'transcript', content);
     } catch (e) {
       error.textContent = `Couldn’t save it: ${e?.message ?? 'unknown error'}`;
       return;
     }
-    pasted.set(path, content);
+    ownCopies.set(path, content);
+    versions.set(path, (versions.get(path) ?? 0) + 1);
     const before = note.transcript;
     ctx.store.update((data) => {
       const live = getNote(data, noteId);
@@ -605,20 +714,25 @@ function openReplaceDialog(ctx, noteId) {
   text.focus();
 }
 
-/** "Use Yogurt’s transcript": the pasted one stops showing (its file stays), with Undo. @param {string} noteId */
-function useYogurtTranscript(ctx, noteId) {
-  const before = getNote(ctx.store.data, noteId)?.transcript;
+/**
+ * "Use Yogurt’s summary / transcript": the user's copy stops showing (its file stays), with Undo.
+ * @param {string} noteId @param {'summary' | 'transcript'} kind
+ */
+function useYogurts(ctx, noteId, kind) {
+  const before = getNote(ctx.store.data, noteId)?.[kind];
   if (!before) return;
   ctx.store.update((data) => {
     const live = getNote(data, noteId);
-    if (live) delete live.transcript;
+    if (live) delete live[kind];
   });
-  ctx.toast('Showing Yogurt’s transcript', {
+  // The link is gone: focus stays on the tab.
+  /** @type {HTMLElement | null} */ (document.querySelector('.note-tab[aria-selected="true"]'))?.focus();
+  ctx.toast(`Showing Yogurt’s ${NAMES[kind]}`, {
     label: 'Undo',
     onClick: () =>
       ctx.store.update((data) => {
         const live = getNote(data, noteId);
-        if (live) live.transcript = before;
+        if (live) live[kind] = before;
       }),
   });
 }

@@ -564,3 +564,21 @@ test('a pasted transcript is saved next to the note’s images and read back', a
   assert.equal(await store.readAttachmentText('attachments/missing.md'), null);
   assert.equal(await store.readAttachmentText('../todos.json'), null);
 });
+
+test('an edited summary is saved next to the note’s images, apart from the transcript', async () => {
+  const folder = new FakeDir();
+  const store = await connected(folder);
+  let note;
+  store.update((data) => {
+    note = addNote(data, { title: 'Kickoff ClientX' });
+    note.body = 'mine';
+  });
+  await store.settled();
+  const path = await store.saveMeetingText(note, 'summary', '## Presupuesto\n\n- Brief el lunes\n');
+  assert.equal(path, 'attachments/kickoff-clientx-summary.md');
+  assert.equal(await store.readAttachmentText(path), '## Presupuesto\n\n- Brief el lunes\n');
+  note.summary = path;
+  assert.equal(await store.saveMeetingText(note, 'summary', 'v2'), path, 'edits keep the same file');
+  assert.equal(await store.saveMeetingText(note, 'transcript', 't'), 'attachments/kickoff-clientx-transcript.md');
+  assert.equal(await store.readAttachmentText(path), 'v2');
+});

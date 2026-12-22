@@ -89,6 +89,18 @@ the server's own backups (below), plus Time Machine/iCloud.
     `mode: "full"` returns the whole note as Markdown; `mode: "sections"` with a `query` returns
     only the sections (from a heading to the next heading, or the paragraph if there are no
     headings) that match, plus the note's title and fields.
+14b. Meetings recorded with Yogurt (docs/specs/meetings.md), added 2026-12-22: a meeting is one
+    note, as in the app's list. A meeting joined to the user's note shows as that note; Yogurt's
+    file of it isn't listed (its id, if given, stands for the user's note). A meeting nobody joined
+    shows as Yogurt's file. Each has `meeting` (title, start, end, attendees, and for its summary
+    and transcript their size in tokens and whether they're the user's copy or Yogurt's).
+    `search_notes` also finds meetings by their summary and transcript (the user's copies when they
+    have them), with snippets marked "[Summary]" / "[Transcript]". `get_notes` returns the user's
+    notes (`markdown`) and `summary`; the transcript only with `parts: ["transcript"]` (it says its
+    size when left out); `mode: "sections"` looks in all three and says which part each section is
+    from. `run_view` lists meetings the same way.
+14c. A note file with no `id` (written by another app, or Yogurt's) gets an id from its file name,
+    so the id `search_notes` returns still works in the next call.
 15. Tool descriptions and the server's instructions tell the assistant to ask the user which notes,
     how many, or from when before calling `get_notes`, offering the totals and token estimate from
     `search_notes`; and to read titles and snippets rather than whole notes when suggesting tags.
@@ -125,6 +137,12 @@ the server's own backups (below), plus Time Machine/iCloud.
     note's text with new text (the passage must appear exactly once, else it's an error that shows
     how many times it appears), and/or changes title, field values and pinned. Header keys TuDú
     doesn't use are kept, as the app does.
+24b. For a meeting, `append_to_note`, `update_note` and `note_to_tasks` take `part`: "notes"
+    (default), "summary" or "transcript". A change to the summary or transcript saves the user's own
+    copy (notes/attachments/, the `summary:` / `transcript:` keys, as the app does), starting from
+    Yogurt's text when there's no copy yet; the summary of the change says so. Yogurt's file is
+    never written: a change aimed at it goes to the user's note joined to it, or starts one (joined)
+    when nobody joined the meeting yet; and writing a Yogurt file is refused as a last guard.
 25. `note_to_tasks` turns a note's checklist items (all, or those whose text is given) into tasks
     with the note's field values, as **Make task** does.
 26. `add_field` adds a field (pick-list, date or text; multiple values allowed for a pick-list),

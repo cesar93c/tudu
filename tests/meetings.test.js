@@ -76,6 +76,7 @@ test('reads a Yogurt file: title, times, people, summary, notes typed in Yogurt 
   assert.equal(m.yogurtNotes, 'Llamar a contabilidad');
   assert.match(m.transcript, /^\*\*Ana López\*\* \(00:12\)\n\nBueno/);
   assert.equal(summaryLine(m), 'Ana manda el brief el viernes');
+  assert.equal(summaryLine(m, '## Temas\n\n- **Brief** el lunes'), 'Brief el lunes', 'the user’s own summary first');
 });
 
 test('reads Yogurt files in English, without people, recording or summary', () => {
@@ -266,9 +267,32 @@ test('search finds a joined note by the meeting’s summary and transcript', () 
   assert.ok(matchesSearch(note, 'presupuesto', data, '2026-12-21'));
   assert.ok(matchesSearch(note, 'arranquemos', data, '2026-12-21'));
   assert.ok(!matchesSearch(note, 'nothing-like-this', data, '2026-12-21'));
-  note.searchText = meetingSearchText(/** @type {any} */ (readMeeting(file)), 'Pegada desde Zoom');
+  note.searchText = meetingSearchText(/** @type {any} */ (readMeeting(file)), { transcript: 'Pegada desde Zoom' });
   assert.ok(matchesSearch(note, 'zoom', data, '2026-12-21'));
   assert.ok(!matchesSearch(note, 'arranquemos', data, '2026-12-21'), 'the pasted transcript replaces Yogurt’s');
+  note.searchText = meetingSearchText(/** @type {any} */ (readMeeting(file)), { summary: 'Resumen corregido' });
+  assert.ok(matchesSearch(note, 'corregido', data, '2026-12-21'));
+  assert.ok(!matchesSearch(note, 'contabilidad', data, '2026-12-21'), 'the edited summary replaces Yogurt’s, notes typed in Yogurt included');
+  assert.ok(matchesSearch(note, 'arranquemos', data, '2026-12-21'), 'Yogurt’s transcript still searched');
+});
+
+test('the user’s own summary and transcript are kept in the note’s header, and separating drops them', () => {
+  const data = createDefaultData();
+  const file = fileNote(data);
+  const note = plain(data, 'Kickoff', '2026-12-21T14:01');
+  joinMeeting(note, /** @type {any} */ (readMeeting(file)), file);
+  note.summary = 'attachments/kickoff-summary.md';
+  note.transcript = 'attachments/kickoff-transcript.md';
+  const text = noteToFile(data, note);
+  assert.match(text, /^summary: attachments\/kickoff-summary\.md$/m);
+  assert.match(text, /^transcript: attachments\/kickoff-transcript\.md$/m);
+  const back = noteFromFile(data, 'Kickoff.md', text);
+  assert.equal(back.summary, 'attachments/kickoff-summary.md');
+  assert.equal(back.transcript, 'attachments/kickoff-transcript.md');
+  assert.equal(noteFromFile(data, 'Old.md', '---\nmeeting: mtg-1\n---\n\nmine\n').summary, undefined, 'older notes load as before');
+  separateMeeting(back);
+  assert.equal(back.summary, undefined);
+  assert.equal(back.transcript, undefined);
 });
 
 test('Filters › Type is kept by views, compared, and counted as a filter', () => {

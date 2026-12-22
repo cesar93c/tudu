@@ -30,12 +30,13 @@ import { INSTRUCTIONS, PROMPTS, TOOLS, promptMessages } from './tools.js';
 const VERSION = '1.0.0';
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
+/** @type {Record<string, (loaded: ReturnType<typeof loadFolder>, today: string, args: any) => object>} */
 const READERS = {
-  list_tasks: (data, today, args) => listTasks(data, today, args),
-  list_fields: (data) => listFields(data),
-  run_view: (data, today, args) => runView(data, today, args),
-  search_notes: (data, today, args) => searchNotes(data, today, args),
-  get_notes: (data, today, args) => getNotes(data, today, args),
+  list_tasks: ({ data }, today, args) => listTasks(data, today, args),
+  list_fields: ({ data }) => listFields(data),
+  run_view: ({ data, own }, today, args) => runView(data, today, args, own),
+  search_notes: ({ data, own }, today, args) => searchNotes(data, today, args, own),
+  get_notes: ({ data, own }, today, args) => getNotes(data, today, args, own),
 };
 
 /**
@@ -67,7 +68,7 @@ export function createServer({ root, confirm = 'dialog', send, log = () => {}, t
   /** @param {string} name @param {any} args */
   async function callTool(name, args = {}) {
     const ctx = { today: today(), now: now().toISOString() };
-    if (READERS[name]) return jsonResult(READERS[name](loadFolder(root).data, ctx.today, args));
+    if (READERS[name]) return jsonResult(READERS[name](loadFolder(root), ctx.today, args));
     if (OPERATIONS[name]) return prepare({ tool: name, args }, ctx);
     if (name === 'apply_changes') return apply(args.ids, ctx);
     throw new UserError(`Unknown tool ${name}.`);
@@ -76,18 +77,28 @@ export function createServer({ root, confirm = 'dialog', send, log = () => {}, t
   /** Runs a write tool on a copy and keeps it as a pending change. @param {{ tool: string, args: any }} op @param {{ today: string, now: string }} ctx */
   function prepare(op, ctx) {
     const loaded = loadFolder(root);
-    const result = preview(loaded.data, op, ctx);
-    // The files this change was worked out from: todos.json, and the notes it reads or changes.
+    const result = preview(loaded.data, op, withFolder(ctx, loaded));
+    // The files this change was worked out from: todos.json, the notes it reads or changes, and
+    // the user's copies of a meeting's summary or transcript it changes.
     const deps = { 'todos.json': loaded.times['todos.json'] ?? null };
     for (const id of [...result.notes, op.args?.id]) {
       const note = typeof id === 'string' ? getNote(loaded.data, id) : undefined;
       if (note?.file) deps[`notes/${note.file}`] = loaded.times[`notes/${note.file}`] ?? null;
     }
+    for (const file of result.files ?? []) deps[file.path] = loaded.times[file.path] ?? null;
     const id = pending.add(op, result.summary, deps);
     return textResult(
       `Change ${id} (NOT applied yet):\n${result.summary.join('\n')}\n\nShow this to the user. To write it, call apply_changes with ["${id}"], together with any other changes you prepared for this request.`,
     );
   }
+
+  /**
+   * What a change needs to know about the folder besides the data: the user's copies of meeting
+   * summaries and transcripts, and the names taken in notes/attachments/ (copied: a preview
+   * mustn't change them).
+   * @param {{ today: string, now: string }} ctx @param {ReturnType<typeof loadFolder>} loaded
+   */
+  const withFolder = (ctx, loaded) => ({ ...ctx, own: { ...loaded.own }, attachments: new Set(loaded.attachments) });
 
   /** @param {import('./changes.js').Change} change */
   const isStale = (change) => Object.entries(change.deps).some(([path, time]) => modifiedTime(root, path) !== time);
@@ -123,9 +134,16 @@ export function createServer({ root, confirm = 'dialog', send, log = () => {}, t
     const again = found.filter(isStale);
     if (again.length) throw new UserError(`The files changed while waiting for confirmation (${again.map((c) => c.id).join(', ')}). Nothing was written. Prepare the changes again.`);
     const notes = [];
-    for (const change of found) notes.push(...runOp(loaded.data, change.op, ctx).notes);
+    /** @type {Map<string, string>} the user's copies of meeting summaries and transcripts, by path */
+    const files = new Map();
+    const folderCtx = withFolder(ctx, loaded);
+    for (const change of found) {
+      const result = runOp(loaded.data, change.op, folderCtx);
+      notes.push(...result.notes);
+      for (const file of result.files ?? []) files.set(file.path, file.text);
+    }
     if (tasksJson(loaded.data) !== loaded.json) loaded.data.updatedAt = ctx.now; // as the app does on every change
-    const writes = plannedWrites(loaded, notes);
+    const writes = [...[...files].map(([path, text]) => ({ path, text })), ...plannedWrites(loaded, notes)];
     const backup = writes.length ? commit(root, writes, now()) : null;
     found.forEach((c) => pending.remove(c.id));
     log(`applied ${found.map((c) => c.id).join(', ')}: ${writes.map((w) => w.path).join(', ') || 'nothing to write'}`);

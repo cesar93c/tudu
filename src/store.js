@@ -26,10 +26,10 @@
 //     writes back the file exactly as it was.)
 
 import { backupName, backupsToRemove } from './backups.js';
-import { yogurtId } from './meetings.js';
+import { ownCopyName, yogurtId } from './meetings.js';
 import { mergeData } from './merge.js';
 import { normalizeData, uid } from './model.js';
-import { ATTACHMENTS_DIR, NOTES_DIR, attachmentName, attachmentsIn, needsRename, noteFromFile, noteToFile, slug, uniqueFileName } from './notes.js';
+import { ATTACHMENTS_DIR, NOTES_DIR, attachmentName, attachmentsIn, needsRename, noteFromFile, noteToFile, uniqueFileName } from './notes.js';
 import * as storage from './storage.js';
 
 const SAVE_DELAY_MS = 400;
@@ -703,21 +703,17 @@ export function createStore(io = storage) {
     },
 
     /**
-     * Saves a pasted transcript for a note, next to its images: "attachments/<note>-transcript.md".
+     * Saves the user's own copy of a meeting's summary or transcript (edited, or a transcript
+     * pasted), next to the note's images: "attachments/<note>-summary.md" or "…-transcript.md".
      * A note that already has one keeps its file (it's replaced); otherwise a free name is picked.
-     * @param {Note} note @param {string} text @returns {Promise<string>} the path to store in the note
+     * @param {Note} note @param {'summary' | 'transcript'} kind @param {string} text
+     * @returns {Promise<string>} the path to store in the note
      */
-    async saveTranscript(note, text) {
+    async saveMeetingText(note, kind, text) {
       const name = await enqueue(async () => {
         const inFolder = notesInFolder && folder;
-        const own = /^attachments\/([^/]+)$/.exec(note.transcript ?? '')?.[1];
-        let chosen = own;
-        if (!chosen) {
-          const taken = inFolder ? await io.listAttachments(dir()) : await io.listLocalAttachments();
-          const base = `${slug(note.file ?? note.title)}-transcript`;
-          chosen = `${base}.md`;
-          for (let n = 2; taken.has(chosen); n++) chosen = `${base}-${n}.md`;
-        }
+        const taken = note[kind] ? new Set() : inFolder ? await io.listAttachments(dir()) : await io.listLocalAttachments();
+        const chosen = ownCopyName(note, kind, taken);
         const blob = new Blob([text], { type: 'text/markdown' });
         if (inFolder) await io.writeAttachment(dir(), chosen, blob);
         else await io.putLocalAttachment(chosen, blob);
@@ -726,8 +722,14 @@ export function createStore(io = storage) {
       return `${ATTACHMENTS_DIR}/${name}`;
     },
 
+    /** A pasted transcript: saveMeetingText for the transcript. @param {Note} note @param {string} text */
+    saveTranscript(note, text) {
+      return this.saveMeetingText(note, 'transcript', text);
+    },
+
     /**
-     * The text of a file next to the notes' images (a pasted transcript), or null if it's missing.
+     * The text of a file next to the notes' images (the user's summary or transcript), or null if
+     * it's missing.
      * @param {string} path "attachments/<name>"
      */
     async readAttachmentText(path) {

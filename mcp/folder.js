@@ -5,8 +5,10 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unl
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BACKUPS_DIR, backupName, backupsToRemove } from '../src/backups.js';
 import { normalizeData, uid } from '../src/model.js';
-import { NOTES_DIR, getNote, needsRename, noteFromFile, noteToFile, uniqueFileName } from '../src/notes.js';
+import { yogurtId } from '../src/meetings.js';
+import { ATTACHMENTS_DIR, NOTES_DIR, getNote, needsRename, noteFromFile, noteToFile, uniqueFileName } from '../src/notes.js';
 import { UserError } from './common.js';
+import { isOwnPath, ownFile } from './meetings.js';
 
 const TODOS = 'todos.json';
 
@@ -16,8 +18,11 @@ export const tasksJson = (data) => JSON.stringify({ ...data, notes: undefined },
 /**
  * The folder's data as the app would load it.
  * @param {string} root
- * @returns {{ root: string, data: import('../src/model.js').Data, json: string, times: Record<string, number | null>, texts: Record<string, string> }}
- *   times/texts: by relative path ("todos.json", "notes/Kickoff.md")
+ * @returns {{ root: string, data: import('../src/model.js').Data, json: string, times: Record<string, number | null>, texts: Record<string, string>,
+ *   own: import('./meetings.js').OwnTexts, attachments: Set<string> }}
+ *   times/texts: by relative path ("todos.json", "notes/Kickoff.md"). own: the user's copies of
+ *   meeting summaries and transcripts the notes point to. attachments: the file names in
+ *   notes/attachments/.
  */
 export function loadFolder(root) {
   const file = join(root, TODOS);
@@ -43,13 +48,48 @@ export function loadFolder(root) {
       continue; // removed while reading
     }
     const note = noteFromFile(data, name, text, new Date(mtime).toISOString());
+    // A file with no id (written by another app, or Yogurt's meeting files): one from its name, so
+    // the id search_notes gives still finds it in the next call.
+    if (!note.header.some((e) => e.key.toLowerCase() === 'id')) note.id = fileId(name);
     if (seen.has(note.id)) note.id = uid(); // a copy of a file: its own note, as in the app
     seen.add(note.id);
     data.notes.push(note);
     times[path] = mtime;
     texts[path] = text;
   }
-  return { root, data, json: tasksJson(data), times, texts };
+  // The user's own copies of meeting summaries and transcripts (see meetings.js).
+  /** @type {import('./meetings.js').OwnTexts} */
+  const own = {};
+  for (const note of data.notes) {
+    for (const kind of /** @type {const} */ (['summary', 'transcript'])) {
+      const pointer = note[kind];
+      if (!isOwnPath(pointer) || pointer in own) continue;
+      const path = ownFile(/** @type {string} */ (pointer));
+      try {
+        own[/** @type {string} */ (pointer)] = readFileSync(join(root, path), 'utf8');
+        times[path] = statSync(join(root, path)).mtimeMs;
+      } catch {
+        own[/** @type {string} */ (pointer)] = null; // missing: Yogurt's is shown
+      }
+    }
+  }
+  return { root, data, json: tasksJson(data), times, texts, own, attachments: attachmentNames(root) };
+}
+
+/** The file names in notes/attachments/. @param {string} root */
+function attachmentNames(root) {
+  try {
+    return new Set(readdirSync(join(root, NOTES_DIR, ATTACHMENTS_DIR)));
+  } catch {
+    return new Set();
+  }
+}
+
+/** A stable id for a note file that has none: "file-" and a hash of its name (FNV-1a). @param {string} name */
+export function fileId(name) {
+  let hash = 0x811c9dc5;
+  for (const char of name.toLowerCase()) hash = Math.imul(hash ^ /** @type {number} */ (char.codePointAt(0)), 0x01000193) >>> 0;
+  return `file-${hash.toString(16).padStart(8, '0')}`;
 }
 
 /** @param {string} root */
@@ -102,6 +142,8 @@ export function plannedWrites(loaded, noteIds) {
   for (const id of new Set(noteIds)) {
     const note = getNote(data, id);
     if (!note) continue;
+    // Yogurt rewrites its meeting files: changes go to the user's note instead (meetings.js).
+    if (yogurtId(note)) throw new UserError(`Refusing to write ${NOTES_DIR}/${note.file}: it's Yogurt's meeting file. Nothing was written.`);
     let file = note.file;
     if (!file || needsRename(note)) {
       const others = new Set([...taken].filter((n) => n !== note.file?.toLowerCase()));

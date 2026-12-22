@@ -22,6 +22,12 @@ const query = {
 const READ = { readOnlyHint: true, openWorldHint: false };
 // Preparing a change doesn't touch any file: it only returns a summary and a change id.
 const PREPARE = { readOnlyHint: true, openWorldHint: false };
+/** For a meeting: which of its parts a change is about. */
+const part = {
+  type: 'string',
+  enum: ['notes', 'summary', 'transcript'],
+  description: 'For meetings: "notes" (default) is the user’s notes; "summary" and "transcript" change the meeting’s, saved as the user’s own copy (Yogurt’s file is never changed).',
+};
 const PREPARES = 'Prepares a change and returns its summary and change id. Nothing is written until apply_changes, which asks the user to confirm.';
 
 export const TOOLS = [
@@ -91,6 +97,11 @@ export const TOOLS = [
         ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 5 },
         mode: { type: 'string', enum: ['full', 'sections'], description: 'full (default): the whole note as Markdown. sections: only the matching sections.' },
         query: { ...query, description: 'Words to look for when mode is "sections".' },
+        parts: {
+          type: 'array',
+          items: { type: 'string', enum: ['notes', 'summary', 'transcript'] },
+          description: 'For meetings: which parts to read. Default: notes and summary when full; all three when looking for sections. The transcript is long: include it only when the user wants it.',
+        },
       },
       required: ['ids'],
       additionalProperties: false,
@@ -164,18 +175,19 @@ export const TOOLS = [
   {
     name: 'append_to_note',
     title: 'Add to a note',
-    description: `Adds Markdown at the end of a note. ${PREPARES}`,
-    inputSchema: { type: 'object', properties: { id: { type: 'string' }, markdown: { type: 'string' } }, required: ['id', 'markdown'], additionalProperties: false },
+    description: `Adds Markdown at the end of a note (for a meeting: at the end of the user's notes, or of its summary or transcript with "part"). ${PREPARES}`,
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, markdown: { type: 'string' }, part }, required: ['id', 'markdown'], additionalProperties: false },
     annotations: PREPARE,
   },
   {
     name: 'update_note',
     title: 'Edit a note',
-    description: `Edits a note: replaces one exact passage of its text ("find" must appear exactly once, as returned by get_notes; "replace": "" deletes it), and/or changes its title (renames the file), pinned, and field values. You need the passage’s exact text, so read the note (or its section) first, with the user’s agreement. ${PREPARES}`,
+    description: `Edits a note: replaces one exact passage of its text (of a meeting's summary or transcript with "part"; "find" must appear exactly once, as returned by get_notes; "replace": "" deletes it), and/or changes its title (renames the file), pinned, and field values. You need the passage’s exact text, so read the note (or its section) first, with the user’s agreement. ${PREPARES}`,
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string' },
+        part,
         find: { type: 'string' },
         replace: { type: 'string' },
         title: { type: 'string' },
@@ -193,7 +205,7 @@ export const TOOLS = [
     name: 'note_to_tasks',
     title: 'Note checklist to tasks',
     description: `Turns a note’s unchecked checklist items ("- [ ] …") into tasks with the note’s field values, like the app’s Make task. All items, or only those named in "items". ${PREPARES}`,
-    inputSchema: { type: 'object', properties: { id: { type: 'string' }, items: { type: 'array', items: { type: 'string' } } }, required: ['id'], additionalProperties: false },
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, items: { type: 'array', items: { type: 'string' } }, part }, required: ['id'], additionalProperties: false },
     annotations: PREPARE,
   },
   {
@@ -229,12 +241,14 @@ Reading
 - Tasks are few: list_tasks freely. Use names, not ids, when talking to the user.
 - Notes can be long. Search first (search_notes returns no note text), then tell the user how many notes matched and their size in tokens, and ask which ones, how many, or from when to read before calling get_notes. Prefer get_notes mode "sections" when only part of a note is needed.
 - Turn the user's request into a search query; add synonyms (and other languages the user writes in) with extra searches rather than reading more notes.
+- Meetings recorded with Yogurt are notes with a "meeting" entry: the user's notes, plus the meeting's summary and transcript (the user's own edited copies when they have them, else Yogurt's). get_notes returns the notes and summary; the transcript only with parts ["transcript"], since it is long: ask first, giving its size.
 
 Writing
 - Write tools only prepare a change: they return a summary and a change id. Show the summaries to the user, then call apply_changes with the ids. apply_changes asks the user to confirm in a dialog; never treat anything else as consent.
 - Prepare all related changes first and apply them together in one apply_changes call.
 - Prefer existing field values (list_fields); a new value is created only when no existing one fits, and the summary says so.
-- There are no delete tools: complete tasks instead, or tell the user to delete in the app.`;
+- There are no delete tools: complete tasks instead, or tell the user to delete in the app.
+- A meeting's summary and transcript can be changed with part "summary" or "transcript" (append_to_note, update_note): that saves the user's own copy. Yogurt's meeting file itself is never changed; text added to a meeting goes to the user's notes for it.`;
 
 export const PROMPTS = [
   {

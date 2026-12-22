@@ -12,7 +12,7 @@
 // suggested for joining (`candidatesFor`). A suggestion turned down is remembered in the note
 // (`notMeeting`).
 
-import { addNote } from './notes.js';
+import { addNote, slug } from './notes.js';
 
 /** @typedef {import('./notes.js').Note} Note */
 /** @typedef {import('./model.js').Data} Data */
@@ -263,6 +263,7 @@ export function joinMeeting(note, meeting, file) {
 export function separateMeeting(note) {
   const id = note.meeting;
   delete note.meeting;
+  delete note.summary;
   delete note.transcript;
   if (id) note.notMeeting = [...new Set([...(note.notMeeting ?? []), id])];
 }
@@ -289,19 +290,48 @@ export function startMeetingNote(data, meeting, file) {
 }
 
 /**
- * The text search looks in for a meeting: its summary, notes typed in Yogurt and transcript.
- * @param {Meeting} meeting @param {string | null} [pasted] a pasted transcript, used instead of Yogurt's
+ * The Summary tab's text: Yogurt's summary, then the notes typed in Yogurt (under their heading).
+ * @param {Meeting} meeting
  */
-export function meetingSearchText(meeting, pasted = null) {
-  return [meeting.title, meeting.attendees.join(' '), meeting.summary, meeting.yogurtNotes, pasted ?? meeting.transcript].filter(Boolean).join('\n');
+export function summaryText(meeting) {
+  let markdown = meeting.summary;
+  if (meeting.yogurtNotes) markdown += `${markdown ? '\n\n' : ''}## Notes typed in Yogurt\n\n${meeting.yogurtNotes}`;
+  return markdown;
 }
 
 /**
- * The first line of a meeting's summary, for the list (Markdown marks removed).
- * @param {Meeting} meeting
+ * The file name, in notes/attachments/, of a note's own copy of its meeting's summary or transcript:
+ * the one it already has (edits replace it), else "<note>-summary.md" or "<note>-transcript.md",
+ * numbered past the names in `taken`.
+ * @param {Note} note @param {'summary' | 'transcript'} kind @param {Set<string>} taken
  */
-export function summaryLine(meeting) {
-  for (const raw of meeting.summary.split('\n')) {
+export function ownCopyName(note, kind, taken) {
+  const own = /^attachments\/([^/]+)$/.exec(note[kind] ?? '')?.[1];
+  if (own) return own;
+  const base = `${slug(note.file ?? note.title)}-${kind}`;
+  let name = `${base}.md`;
+  for (let n = 2; taken.has(name); n++) name = `${base}-${n}.md`;
+  return name;
+}
+
+/**
+ * The text search looks in for a meeting: its summary, notes typed in Yogurt and transcript.
+ * `own`: the user's copies (an edited summary, which includes the notes typed in Yogurt; an edited
+ * or pasted transcript), used instead of Yogurt's.
+ * @param {Meeting} meeting @param {{ summary?: string | null, transcript?: string | null }} [own]
+ */
+export function meetingSearchText(meeting, own = {}) {
+  const summary = typeof own.summary === 'string' ? [own.summary] : [meeting.summary, meeting.yogurtNotes];
+  return [meeting.title, meeting.attendees.join(' '), ...summary, own.transcript ?? meeting.transcript].filter(Boolean).join('\n');
+}
+
+/**
+ * The first line of a meeting's summary, for the list (Markdown marks removed): the user's own
+ * summary when there is one, else Yogurt's.
+ * @param {Meeting} meeting @param {string | null} [own]
+ */
+export function summaryLine(meeting, own = null) {
+  for (const raw of (own ?? meeting.summary).split('\n')) {
     const line = unescape(raw.replace(/^\s*(#{1,6}\s+|>\s*|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)/, '').replace(/\*\*|__|<\/?mine>/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')).trim();
     if (line && !/^#{1,6}\s/.test(raw.trim())) return line;
   }

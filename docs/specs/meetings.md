@@ -46,14 +46,23 @@ the user's folder backups, and the meeting itself, which stays in Yogurt.
 - A pasted transcript is kept as its own file, `notes/attachments/<note>-transcript.md` (next to
   the note's images), and the note points to it with a `transcript:` header key. "Use Yogurt's
   transcript" only removes the pointer; the file stays (with Undo).
+- **Editing the summary and transcript** (added 2026-12-22, decided with the user: "TuDú's own
+  copy", not editing Yogurt's file): the first change saves the user's own copy the same way,
+  `notes/attachments/<note>-summary.md` (header key `summary:`) or `<note>-transcript.md` (the same
+  `transcript:` key a pasted one uses). From then on the tab shows the user's copy, and Yogurt
+  rewriting its file doesn't change it; "Use Yogurt's summary/transcript" goes back. Search, Copy
+  and the list's summary line use the user's copy. Older notes have no `summary:` key and load as
+  before (no migration needed).
 - Pasted WebVTT (`.vtt`, what Zoom saves) is turned into readable turns: name, time, words. Any
   other text is kept as pasted.
 - Yogurt's summary is not rewritten when the transcript is replaced; the Summary tab says it was
   written from Yogurt's transcript. (Rewriting it would need Yogurt or an AI model.)
 - The UI is in English like the rest of TuDú. Yogurt's files can be in any of its 32 languages:
   TuDú recognises its section names ("My notes", "Transcript", "With:") in all of them.
-- The MCP connector is unchanged: it keeps reading note files as they are (the user's note with its
-  `meeting:` key, and Yogurt's file).
+- The MCP connector (changed 2026-12-22, decided with the user): it shows a meeting as one note
+  with its summary and transcript (the user's copies when they have them), and every change it
+  makes to a meeting goes to the user's side, never to Yogurt's file (see docs/specs/mcp.md 14b,
+  24b).
 
 ## How a Yogurt file looks (what TuDú reads)
 
@@ -150,13 +159,23 @@ project: ClientX
     **Summary**, **Transcript**. They work as tabs from the keyboard (←/→ move, Tab goes into the
     panel), and every TuDú note feature stays in My notes: formatting toolbar, images, `#`/`@`,
     Make task, fields, pin, copy, delete with Undo, own window.
+    Copy (formatted or Markdown) copies the whole meeting note: the title, then My notes, Summary
+    and Transcript, each under a level-2 heading, their own headings one level down; the transcript
+    is the one shown (pasted or Yogurt's). With text selected in the tab showing, only that is copied.
 12. **My notes** is the user's text, edited in TuDú's editor. Opening a meeting that isn't joined
     shows an empty My notes; the first thing written (or a field set) creates the user's note,
     already joined. Closing it without writing anything leaves no file.
-13. **Summary** shows Yogurt's summary, read-only, followed by Yogurt's "My notes" section when
-    the meeting has one. With no summary yet it says so.
-14. **Transcript** shows the transcript read-only, each turn with its speaker and time. It says
-    where it comes from ("From Yogurt" or "Pasted transcript").
+13. **Summary** shows Yogurt's summary followed by Yogurt's "My notes" section when the meeting
+    has one. With no summary yet it says so.
+14. **Transcript** shows the transcript, each turn with its speaker and time. It says where it
+    comes from ("From Yogurt" or "Your transcript").
+14b. Summary and Transcript are editable, in the same editor as My notes (toolbar, `#`/`@`, images,
+    Make task, Copy). The first change saves the user's own copy as described in "Editing the
+    summary and transcript" below; the cursor and focus stay where they are while it saves, and
+    the line above the text changes to "Your summary · Yogurt’s stays as it was". Opening a tab
+    without changing anything saves nothing. A meeting not joined yet: the first change creates the
+    user's note, already joined (as writing in My notes does). A Yogurt file opened as it is
+    (no note of the user's) stays read-only.
 15. TuDú never changes Yogurt's file. When Yogurt rewrites it (the meeting changed in Yogurt), the
     note shows the new summary and transcript after TuDú regains focus; the user's text is intact.
 
@@ -165,15 +184,17 @@ project: ClientX
 16. Transcript › **Replace…** opens a dialog with a text box to paste into, and **Save** / Cancel.
     Saving shows the pasted text in the tab, saved as described in the decisions. Pasted WebVTT
     shows as turns ("Ana López (00:12)" and the words), without cue numbers or `-->` lines.
-17. With a pasted transcript, the tab offers **Use Yogurt’s transcript**, which goes back to it,
-    with Undo. Replace… again overwrites the pasted copy.
-18. With a pasted transcript, the Summary tab notes "Written by Yogurt from its own transcript".
+17. With the user's own transcript (pasted or edited), the tab offers **Use Yogurt’s transcript**,
+    which goes back to it, with Undo. Replace… again overwrites the user's copy, and the tab shows
+    the new text. The Summary tab likewise offers **Use Yogurt’s summary**.
+18. With the user's own transcript and Yogurt's summary, the Summary tab notes "Written by Yogurt
+    from its own transcript".
 
 ### Safety and compatibility
 
 19. Without a folder (Safari, Firefox, browser storage) nothing changes: there are no Yogurt files.
     Notes without `meeting:` keys, and folders without Yogurt files, look and work exactly as before.
-20. Keys TuDú adds (`meeting`, `transcript`, `not-meeting`) are kept by other apps like any header
+20. Keys TuDú adds (`meeting`, `summary`, `transcript`, `not-meeting`) are kept by other apps like any header
     key, and a note whose meeting file is gone shows as a plain note again, keeping its keys (it
     rejoins if the file comes back).
 20b. Deleting a joined note deletes the meeting's file too (the toast says it stays in Yogurt).

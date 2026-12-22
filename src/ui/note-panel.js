@@ -17,15 +17,17 @@ import { closePopover, menuButtonAttrs, openPopover } from './popover.js';
 import { deleteNote, formatEdited } from './note-list.js';
 import { createTasks } from './quick-add.js';
 import { autoGrow, fieldRow } from './task-panel.js';
-import { closeMeetingParts, joinButton, meetingParts, refreshMeetingParts } from './meeting.js';
+import { closeMeetingParts, joinButton, meetingCopy, meetingParts, refreshMeetingParts } from './meeting.js';
 
 /**
  * @typedef {{ noteId: string, mode: 'inline' | 'drawer' | 'window', root: HTMLElement,
  *   parts: { title: HTMLElement, head: HTMLElement, fields: HTMLElement, body: HTMLElement, foot: HTMLElement,
  *     meeting: HTMLElement, tabs: HTMLElement, extra: HTMLElement, handle: HTMLElement | null },
- *   api: any, order: string[], unlisten?: () => void, meeting?: import('./meeting.js').MeetingState }} OpenNote
+ *   api: any, order: string[], unlisten?: () => void, meeting?: import('./meeting.js').MeetingState,
+ *   kit?: ReturnType<typeof editorKit> }} OpenNote
  *   (`order`: the list order when the note opened, kept while it's open so rows don't jump as it's edited.
- *   `meeting`: its tabs, when it's joined to a meeting recorded by Yogurt (see meeting.js).)
+ *   `meeting`: its tabs, when it's joined to a meeting recorded by Yogurt (see meeting.js).
+ *   `kit`: what every editor of the note shares, My notes and a meeting's Summary and Transcript.)
  */
 
 /** @type {OpenNote | null} */
@@ -93,6 +95,7 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
 
   const root = mode === 'drawer' ? dialog() : h('div', { class: mode === 'window' ? 'note-open note-window-root' : 'note-open', role: 'region' });
   open = { noteId, mode, root, parts: buildParts(root, noteId, mode), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
+  open.kit = editorKit(open, noteId, ctx);
   mountEditor(open, note, ctx, focusBody);
 
   if (mode === 'window') {
@@ -446,7 +449,8 @@ export function keepNoteFocus() {
   const root = open?.root;
   const el = /** @type {HTMLElement | null} */ (document.activeElement);
   if (!open || !root || !el || !root.contains(el)) return null;
-  const api = open.api;
+  // The editor showing: My notes, or a meeting's Summary or Transcript.
+  const api = el.closest('.note-extra') ? open.meeting?.api : open.api;
   if (el.closest('.note-body')) return () => api?.focus();
   if (el.id) {
     const start = /** @type {any} */ (el).selectionStart;
@@ -597,7 +601,8 @@ export function refreshNote(ctx) {
 
 /**
  * "Copy", with a choice: as it looks (formatted, for email, Docs or Slack) or as Markdown (for
- * Obsidian, GitHub or another note). Copies the selected text, or the whole note when none is.
+ * Obsidian, GitHub or another note). Copies the selected text, or the whole note when none is; a
+ * note joined to a meeting copies My notes, Summary and Transcript together.
  */
 function copyButton(ctx, noteId, mode) {
   const key = `note-copy-${mode}`;
@@ -612,22 +617,20 @@ function copyButton(ctx, noteId, mode) {
       // Keeps the editor's selection, so "Copy selection" copies what's selected.
       onmousedown: (e) => e.preventDefault(),
       onclick: () => {
-        // An editor from before Copy existed (a stale cached file) offers Markdown of the saved note.
-        const api = typeof open?.api?.copy === 'function' ? open.api : null;
-        const part = api?.hasSelection() ? 'selection' : 'note';
+        const { api, part, meeting } = copySource(ctx, noteId);
         const choice = (label, hint, format) =>
           h(
             'li',
             null,
             h(
               'button',
-              { type: 'button', class: 'copy-choice', onclick: () => copyNote(ctx, noteId, format, part, button) },
+              { type: 'button', class: 'copy-choice', onclick: () => copyNote(ctx, noteId, format, button) },
               h('span', null, label),
               h('span', { class: 'muted small' }, hint),
             ),
           );
         openPopover(button, key, [
-          h('p', { class: 'popover-title' }, part === 'selection' ? 'Copy selection' : 'Copy note'),
+          h('p', { class: 'popover-title' }, part === 'selection' ? 'Copy selection' : meeting ? 'Copy note, summary and transcript' : 'Copy note'),
           h(
             'ul',
             { class: 'menu' },
@@ -642,23 +645,97 @@ function copyButton(ctx, noteId, mode) {
   return button;
 }
 
-/** @param {'rich' | 'markdown'} format @param {'selection' | 'note'} part @param {HTMLElement} button */
-async function copyNote(ctx, noteId, format, part, button) {
+/**
+ * What Copy copies: the selection in the tab showing (My notes, or a meeting's Summary or
+ * Transcript), or else the whole note (with the meeting's Summary and Transcript when it's joined
+ * to one). `api` is the editor that copies it; null when the editor didn't load (or is a stale
+ * cached file from before Copy existed), and then the saved note is copied as Markdown.
+ * @param {string} noteId
+ */
+function copySource(ctx, noteId) {
+  const note = getNote(ctx.store.data, noteId);
+  const mine = open?.noteId === noteId && typeof open.api?.copy === 'function' ? open.api : null;
+  const meeting = note ? meetingCopy(ctx, open?.noteId === noteId ? open : null, note) : null;
+  if (meeting?.shown?.hasSelection()) return { api: meeting.shown, part: 'selection', meeting: null, note };
+  const part = !meeting?.shown && mine?.hasSelection() ? 'selection' : 'note';
+  const extras = part === 'note' && meeting?.sections.some((s) => s.markdown.trim()) ? meeting : null;
+  return { api: mine, part, meeting: extras, note };
+}
+
+/** @param {'rich' | 'markdown'} format @param {HTMLElement} button */
+async function copyNote(ctx, noteId, format, button) {
   closePopover();
   button.focus();
-  const api = open?.noteId === noteId && typeof open.api?.copy === 'function' ? open.api : null;
   try {
     open?.api?.flush(); // the fallback copies the saved note: save the last keystrokes first
-    if (api) await api.copy(format);
+    const { api, part, meeting, note } = copySource(ctx, noteId);
+    if (api) await api.copy(format, meeting ?? undefined);
     else {
       // The plain-Markdown fallback (the editor didn't load): the saved note.
-      const note = getNote(ctx.store.data, noteId);
-      await navigator.clipboard.writeText([note?.title ? `# ${note.title}` : '', note?.body ?? ''].filter(Boolean).join('\n\n'));
+      const sections = (meeting?.sections ?? []).filter((s) => s.markdown.trim());
+      const body = note?.body?.trim() ?? '';
+      await navigator.clipboard.writeText(
+        [
+          note?.title ? `# ${note.title}` : '',
+          sections.length && body ? `## ${meeting?.bodyHeading}\n\n${body}` : body,
+          ...sections.map((s) => `## ${s.heading}\n\n${s.markdown.trim()}`),
+        ].filter(Boolean).join('\n\n'),
+      );
     }
-    ctx.toast(`Copied ${part === 'selection' ? 'selection' : 'note'}${format === 'markdown' ? ' as Markdown' : ''}`);
+    const what = part === 'selection' ? 'selection' : meeting ? 'note, summary and transcript' : 'note';
+    ctx.toast(`Copied ${what}${format === 'markdown' ? ' as Markdown' : ''}`);
   } catch {
     ctx.toast('Couldn’t copy: the browser blocked the clipboard');
   }
+}
+
+/**
+ * What every editor of an open note shares (My notes, and a meeting's Summary and Transcript when
+ * they're edited): `#` and `@` suggestions that fill the note's fields, tag colors, images saved
+ * next to the note, links, Esc, text size; and the formatting toolbar. `part` keeps the ids of
+ * each editor's toolbar apart.
+ * @param {OpenNote} state @param {string} noteId
+ */
+function editorKit(state, noteId, ctx) {
+  const { store } = ctx;
+  const fieldFor = (char) => (char === '@' ? 'owner' : 'project');
+  return {
+    options: () => ({
+      onZoom: (step) => setNoteZoom(step),
+      suggest: (char, query) => suggestionsFor({ sigil: char, query, start: 0, end: 0 }, store.data, ctx.today()),
+      onTag: (char, item) =>
+        editNote(ctx, noteId, (data, live) => {
+          const fieldId = fieldFor(char);
+          const current = valuesOf(live, fieldId);
+          const option = ensureOption(data, fieldId, item.insert.replace(/_/g, ' '));
+          // A field that holds one value is only filled when empty: a mention never replaces it.
+          if (current.length && !getField(data, fieldId)?.multiple) return;
+          if (option && !current.includes(option.id)) toggleValue(data, live, fieldId, option.id, true);
+        }, true),
+      tagColor: (char, label) => {
+        const wanted = label.replace(/_/g, ' ').toLowerCase();
+        return getField(store.data, fieldFor(char))?.options.find((o) => o.label.toLowerCase() === wanted)?.color ?? null;
+      },
+      resolveImage: (src) => store.imageUrl(src),
+      saveImages: async (files) => {
+        try {
+          const live = getNote(store.data, noteId);
+          if (!live) return [];
+          return await Promise.all(files.map((file) => store.saveImage(live, file)));
+        } catch (error) {
+          ctx.toast(`Couldn’t save the image: ${error?.message ?? 'unknown error'}`);
+          return [];
+        }
+      },
+      askLink: (currentHref) => window.prompt('Link address (leave empty to remove the link)', currentHref),
+      // In its own window Esc does nothing: one stray key mustn't close the window.
+      onEscape: () => state.mode !== 'window' && closeNote(ctx),
+    }),
+    /** @param {any} api @param {string} part */
+    toolbar: (api, part) => toolbar(api, noteId, ctx, part),
+    /** A change made from the open note: the list isn't redrawn under the cursor (see editNote). */
+    edit: (mutate, rebuild = false) => editNote(ctx, noteId, mutate, rebuild),
+  };
 }
 
 /** Puts the toolbar and editor (or the plain-text fallback) into the body section. */
@@ -677,15 +754,14 @@ function mountEditor(state, note, ctx, focusBody) {
     .then(({ createNoteEditor }) => {
       // The user may have closed this note (or opened another) while the editor loaded.
       if (open !== state) return;
-      const fieldFor = (char) => (char === '@' ? 'owner' : 'project');
       const api = createNoteEditor({
+        ...state.kit.options(),
         element: host,
         title: note.title,
         markdown: note.body,
         placeholder: 'Write here. Aa for styles, #word for a project, @name for an owner, - [ ] for a checklist.',
         folded: foldedSections(noteId),
         onFold: (headings) => saveFoldedSections(noteId, headings),
-        onZoom: (step) => setNoteZoom(step),
         onChange: ({ title, body }) => {
           // The header shows the title as it's typed (the panel doesn't rebuild while typing).
           const text = state.parts.head.querySelector('.note-open-title-text');
@@ -696,37 +772,10 @@ function mountEditor(state, note, ctx, focusBody) {
             live.body = body;
           });
         },
-        suggest: (char, query) => suggestionsFor({ sigil: char, query, start: 0, end: 0 }, store.data, ctx.today()),
-        onTag: (char, item) =>
-          edit((data, live) => {
-            const fieldId = fieldFor(char);
-            const current = valuesOf(live, fieldId);
-            const option = ensureOption(data, fieldId, item.insert.replace(/_/g, ' '));
-            // A field that holds one value is only filled when empty: a mention never replaces it.
-            if (current.length && !getField(data, fieldId)?.multiple) return;
-            if (option && !current.includes(option.id)) toggleValue(data, live, fieldId, option.id, true);
-          }, true),
-        tagColor: (char, label) => {
-          const wanted = label.replace(/_/g, ' ').toLowerCase();
-          return getField(store.data, fieldFor(char))?.options.find((o) => o.label.toLowerCase() === wanted)?.color ?? null;
-        },
-        resolveImage: (src) => store.imageUrl(src),
-        saveImages: async (files) => {
-          try {
-            const live = getNote(store.data, noteId) ?? note;
-            return await Promise.all(files.map((file) => store.saveImage(live, file)));
-          } catch (error) {
-            ctx.toast(`Couldn’t save the image: ${error?.message ?? 'unknown error'}`);
-            return [];
-          }
-        },
-        askLink: (currentHref) => window.prompt('Link address (leave empty to remove the link)', currentHref),
-        // In its own window Esc does nothing: one stray key mustn't close the window.
-        onEscape: () => state.mode !== 'window' && closeNote(ctx),
       });
       state.api = api;
       loading.remove();
-      section.prepend(toolbar(api, noteId, ctx));
+      section.prepend(state.kit.toolbar(api, 'mine'));
       if (focusBody) api.focus('end');
       else api.focusBody();
     })
@@ -744,8 +793,12 @@ function mountEditor(state, note, ctx, focusBody) {
     });
 }
 
-/** The formatting toolbar, as in Apple Notes: Aa (text styles), Checklist, Table, Link, Image. */
-function toolbar(api, noteId, ctx) {
+/**
+ * The formatting toolbar, as in Apple Notes: Aa (text styles), Checklist, Table, Link, Image.
+ * `part`: which of the note's editors it's for (My notes, Summary, Transcript), for its ids.
+ */
+function toolbar(api, noteId, ctx, part = 'mine') {
+  const key = part === 'mine' ? noteId : `${noteId}-${part}`;
   const button = (name, label, content, shortcut) =>
     h(
       'button',
@@ -772,7 +825,7 @@ function toolbar(api, noteId, ctx) {
       e.target.value = '';
     },
   });
-  const menuKey = `note-aa-${noteId}`;
+  const menuKey = `note-aa-${key}`;
   const aa = h(
     'button',
     {
@@ -786,7 +839,7 @@ function toolbar(api, noteId, ctx) {
     },
     h('span', { 'aria-hidden': 'true' }, 'Aa'),
   );
-  const tableKey = `note-table-${noteId}`;
+  const tableKey = `note-table-${key}`;
   const table = h(
     'button',
     {
@@ -812,7 +865,7 @@ function toolbar(api, noteId, ctx) {
       { type: 'button', class: 'tool-btn', 'aria-label': 'Add image', 'data-tip': 'Add image (or paste / drop one)', onmousedown: (e) => e.preventDefault(), onclick: () => fileInput.click() },
       icon('image', 16),
     ),
-    makeTaskButton(api, noteId, ctx),
+    makeTaskButton(api, noteId, ctx, key),
     fileInput,
   );
   const refresh = () => {
@@ -983,8 +1036,8 @@ function openTableMenu(anchor, key, api) {
  * "Make task", with a tooltip explaining it on hover and on keyboard focus. The tooltip can be
  * hovered, and Esc hides it (WCAG 1.4.13).
  */
-function makeTaskButton(api, noteId, ctx) {
-  const tipId = `make-task-tip-${noteId}`;
+function makeTaskButton(api, noteId, ctx, key = noteId) {
+  const tipId = `make-task-tip-${key}`;
   const wrap = h(
     'span',
     { class: 'tip-wrap tool-wide' },

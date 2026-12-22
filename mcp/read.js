@@ -1,11 +1,13 @@
 // The MCP server's read tools: what they return for the data in the folder.
 // Pure functions: they take the loaded data and return plain objects (sent as JSON).
 
+import { yogurtId } from '../src/meetings.js';
 import { valuesOf } from '../src/model.js';
 import { getNote, noteToFile, sortNotes } from '../src/notes.js';
 import { buildGroups, sortTasks, viewsOf } from '../src/query.js';
 import { normalize, parseQuery, rankItems, snippets } from '../src/search.js';
 import { UserError, clip, fieldFilter, missingFilter, taskOut, tokens, valuesOut } from './common.js';
+import { PARTS, meetingView } from './meetings.js';
 
 /** @typedef {import('../src/model.js').Data} Data */
 /** @typedef {import('../src/notes.js').Note} Note */
@@ -62,36 +64,74 @@ export function listFields(data) {
   };
 }
 
-/** A note as listed (no body). @param {Data} data @param {Note} note */
-function noteOut(data, note) {
+/** @typedef {ReturnType<typeof meetingView>} View */
+/** @typedef {NonNullable<ReturnType<View['meetingOf']>>} Shown */
+
+/**
+ * A note as listed (no body). A meeting note: `tokens` is the user's notes, and `meeting` says
+ * when it was, who came, and the size of its summary and transcript (and whose they are).
+ * @param {Data} data @param {Note} note @param {View} view
+ */
+function noteOut(data, note, view) {
+  const shown = view.meetingOf(note);
   return {
     id: note.id,
-    title: note.title,
+    title: (shown && yogurtId(note) ? shown.meeting.title : note.title) || note.title,
     fields: valuesOut(data, note),
     ...(note.pinned ? { pinned: true } : {}),
     created: note.created,
     edited: note.updated,
-    tokens: tokens(noteToFile(data, note)),
+    tokens: shown ? tokens(shown.notes) : tokens(noteToFile(data, note)),
+    ...(shown ? { meeting: meetingOut(shown) } : {}),
   };
+}
+
+/** "2026-12-21T14:00" in the meeting's local time, as Yogurt writes it. @param {number | null} ms */
+function localTime(ms) {
+  if (ms === null) return undefined;
+  const d = new Date(ms);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** @param {Shown} shown */
+function meetingOut(shown) {
+  const { meeting } = shown;
+  const part = (kind) => ({ from: shown.yours[kind] ? 'the user (edited in TuDú)' : 'Yogurt', tokens: tokens(shown[kind]) });
+  return {
+    title: meeting.title,
+    ...(meeting.start !== null ? { start: localTime(meeting.start) } : {}),
+    ...(meeting.end !== null ? { end: localTime(meeting.end) } : {}),
+    ...(meeting.attendees.length ? { attendees: meeting.attendees } : {}),
+    summary: part('summary'),
+    transcript: part('transcript'),
+  };
+}
+
+/** What a note costs to read by default: the note, or a meeting's notes and summary. @param {Data} data @param {Note} note @param {View} view */
+function readTokens(data, note, view) {
+  const shown = view.meetingOf(note);
+  return shown ? tokens(shown.notes) + tokens(shown.summary) : tokens(noteToFile(data, note));
 }
 
 /**
  * A saved view's items, grouped as the view groups them.
  * @param {Data} data @param {string} today @param {{ name: string }} args
  */
-export function runView(data, today, { name }) {
+export function runView(data, today, { name }, own = {}) {
   const all = [...viewsOf(data, 'tasks').map((v) => ({ ...v, side: 'tasks' })), ...viewsOf(data, 'notes').map((v) => ({ ...v, side: 'notes' }))];
   const wanted = normalize(String(name ?? '').trim());
   const view = all.find((v) => normalize(v.name) === wanted);
   if (!view) throw new UserError(`There is no view “${name}”. Views: ${all.map((v) => `${v.name} (${v.side})`).join(', ')}.`);
   const notes = view.side === 'notes';
-  const groups = buildGroups(data, view.config, today, notes ? { items: data.notes, sort: (items) => sortNotes(items, view.config.sortBy) } : {});
+  const meetings = meetingView(data, own);
+  const groups = buildGroups(data, view.config, today, notes ? { items: meetings.listed(), sort: (items) => sortNotes(items, view.config.sortBy) } : {});
   return {
     view: view.name,
     side: view.side,
     groups: groups.map((g) => ({
       ...(g.label ? { group: g.label } : {}),
-      items: g.tasks.map((item) => (notes ? noteOut(data, /** @type {any} */ (item)) : taskOut(data, item, false))),
+      items: g.tasks.map((item) => (notes ? noteOut(data, /** @type {any} */ (item), meetings) : taskOut(data, item, false))),
     })),
   };
 }
@@ -103,12 +143,15 @@ export function runView(data, today, { name }) {
  * @param {{ query?: string, fields?: Record<string, string | string[]>, missing?: string[], since?: string, until?: string,
  *   pinned?: boolean, limit?: number }} args
  */
-export function searchNotes(data, today, args = {}) {
+export function searchNotes(data, today, args = {}, own = {}) {
   const query = parseQuery(args.query ?? '', today);
   const byFields = fieldFilter(data, args.fields, today);
   const missing = missingFilter(data, args.missing);
-  const notes = [...data.notes]
-    .filter((n) => !n.draft)
+  // A meeting once, found also by its summary and transcript (the user's copies when they have them).
+  const view = meetingView(data, own);
+  const notes = view
+    .listed()
+    .map((n) => view.searchable(n))
     .sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0))
     .filter((n) => byFields(n) && missing(n))
     .filter((n) => (args.since ? n.updated.slice(0, 10) >= args.since : true))
@@ -132,11 +175,19 @@ export function searchNotes(data, today, args = {}) {
 
   return {
     total: ranked.length,
-    totalTokens: ranked.reduce((sum, n) => sum + tokens(noteToFile(data, n)), 0),
+    totalTokens: ranked.reduce((sum, n) => sum + readTokens(data, n, view), 0),
     facets,
     notes: ranked.slice(0, limit).map((note) => {
-      const found = snippets(note.body, query, { max: 3, width: 200 });
-      return { ...noteOut(data, note), ...(found.length ? { snippets: found } : { excerpt: clip(firstLine(note.body), 160) }) };
+      const shown = view.meetingOf(note);
+      const found = shown
+        ? [
+            ...snippets(shown.notes, query, { max: 3, width: 200 }),
+            ...snippets(shown.summary, query, { max: 3, width: 200 }).map((t) => `[Summary] ${t}`),
+            ...snippets(shown.transcript, query, { max: 3, width: 200 }).map((t) => `[Transcript] ${t}`),
+          ].slice(0, 3)
+        : snippets(note.body, query, { max: 3, width: 200 });
+      const excerpt = shown ? firstLine(shown.notes) || firstLine(shown.summary) : firstLine(note.body);
+      return { ...noteOut(data, note, view), ...(found.length ? { snippets: found } : { excerpt: clip(excerpt, 160) }) };
     }),
     ...(ranked.length > limit ? { more: ranked.length - limit } : {}),
   };
@@ -149,25 +200,52 @@ function firstLine(body) {
 }
 
 /**
- * Up to 5 notes: whole (Markdown) or only the sections that match a query.
+ * Up to 5 notes: whole (Markdown) or only the sections that match a query. A meeting note also has
+ * its Summary and Transcript (`parts`): by default the user's notes and the summary when whole (the
+ * transcript is long: only when asked for), all three when looking for sections.
  * @param {Data} data @param {string} today
- * @param {{ ids: string[], mode?: 'full' | 'sections', query?: string }} args
+ * @param {{ ids: string[], mode?: 'full' | 'sections', query?: string, parts?: string[] }} args
+ * @param {import('./meetings.js').OwnTexts} [own]
  */
-export function getNotes(data, today, { ids, mode = 'full', query }) {
+export function getNotes(data, today, { ids, mode = 'full', query, parts }, own = {}) {
   if (!Array.isArray(ids) || !ids.length) throw new UserError('Give the ids of the notes to read (from search_notes).');
   if (ids.length > MAX_NOTES_PER_READ) {
     throw new UserError(`At most ${MAX_NOTES_PER_READ} notes per call. Ask the user which notes they want read (or read them in batches they agree to).`);
   }
   const parsed = parseQuery(query ?? '', today);
   if (mode === 'sections' && !parsed.terms.length) throw new UserError('mode "sections" needs a query with words to look for.');
+  const unknown = (parts ?? []).filter((p) => !PARTS.includes(/** @type {any} */ (p)));
+  if (unknown.length) throw new UserError(`Unknown part ${unknown.join(', ')}: use ${PARTS.join(', ')}.`);
+  const view = meetingView(data, own);
+  const matches = (text) => sectionsOf(text).filter((s) => parsed.terms.some((t) => normalize(s).includes(t)));
   return {
     notes: ids.map((id) => {
-      const note = getNote(data, id);
-      if (!note) throw new UserError(`No note with id ${id}.`);
-      const head = { id: note.id, title: note.title, fields: valuesOut(data, note), created: note.created, edited: note.updated };
-      if (mode !== 'sections') return { ...head, markdown: note.body };
-      const found = sectionsOf(note.body).filter((s) => parsed.terms.some((t) => normalize(s).includes(t)));
-      return { ...head, sections: found, ...(found.length ? {} : { note: 'No section matches.' }) };
+      const found = getNote(data, id);
+      if (!found) throw new UserError(`No note with id ${id}.`);
+      const note = view.resolve(found); // Yogurt's file of a joined meeting: the user's note
+      const shown = view.meetingOf(note);
+      const { tokens: _size, ...out } = noteOut(data, note, view);
+      const head = { ...out, created: note.created, edited: note.updated };
+      if (!shown) {
+        if (mode !== 'sections') return { ...head, markdown: note.body };
+        const sections = matches(note.body);
+        return { ...head, sections, ...(sections.length ? {} : { note: 'No section matches.' }) };
+      }
+      const wanted = parts?.length ? parts : mode === 'sections' ? [...PARTS] : ['notes', 'summary'];
+      const text = { notes: shown.notes, summary: shown.summary, transcript: shown.transcript };
+      if (mode === 'sections') {
+        const sections = wanted.flatMap((part) => matches(text[part]).map((t) => ({ part, text: t })));
+        return { ...head, sections, ...(sections.length ? {} : { note: 'No section matches.' }) };
+      }
+      return {
+        ...head,
+        ...(wanted.includes('notes') ? { markdown: shown.notes } : {}),
+        ...(wanted.includes('summary') ? { summary: shown.summary } : {}),
+        ...(wanted.includes('transcript') ? { transcript: shown.transcript } : {}),
+        ...(!wanted.includes('transcript') && shown.transcript.trim()
+          ? { transcriptLeftOut: `The transcript (about ${tokens(shown.transcript)} tokens) wasn't included. Read it with parts ["transcript"] if the user wants it.` }
+          : {}),
+      };
     }),
   };
 }

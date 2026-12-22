@@ -8,7 +8,7 @@ import { activeFilterCount, buildGroups, valueForGroup } from '../query.js';
 import { summaryLine, yogurtId } from '../meetings.js';
 import { fill, h, icon, isTouch, linkText } from './dom.js';
 import { groupHandle } from './group-drag.js';
-import { listedNotes, meetingChip, meetingsOf, pinMeeting, rowSuggestion } from './meeting.js';
+import { listedNotes, meetingChip, meetingsOf, ownOf, pinMeeting, rowSuggestion } from './meeting.js';
 import { frozenOrder, inlineNote } from './note-panel.js';
 import { quickAddValues } from './quick-add.js';
 import { fieldTag, openFromRow } from './task-list.js';
@@ -145,7 +145,7 @@ function renderNote(note, ctx, groupKey, meetings) {
   const meeting = meetings.meetingOf(note);
   const loose = meetings.isLoose(note);
   const title = (loose ? meeting?.title : note.title) || 'Untitled';
-  const text = loose ? summaryLine(/** @type {any} */ (meeting)) : excerpt(note) || (meeting ? summaryLine(meeting) : '');
+  const text = loose ? summaryLine(/** @type {any} */ (meeting)) : excerpt(note) || (meeting ? summaryLine(meeting, ownOf(ctx, note, 'summary')) : '');
   const groupBy = ctx.ui.config.groupBy;
   // The row shows the date the list is sorted by, so the order explains itself.
   const byCreated = ctx.ui.config.sortBy === 'created';

@@ -17,7 +17,7 @@ import Paragraph from '@tiptap/extension-paragraph';
 import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
-import { DOMSerializer, Fragment } from '@tiptap/pm/model';
+import { DOMSerializer, Fragment, Slice } from '@tiptap/pm/model';
 import { AllSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { canJoin } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -388,6 +388,29 @@ function foldPlugin(onFold) {
  * style will apply to (the browser hides an unfocused selection).
  */
 const blurKey = new PluginKey('blurSelection');
+/**
+ * Text without a title line (a meeting's Summary or Transcript, edited): the title line stays in
+ * the document, empty and hidden, and the cursor and every change keep out of it.
+ */
+const Untitled = Extension.create({
+  name: 'untitled',
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      key: new PluginKey('untitled'),
+      // Nothing may write into the hidden line (Backspace at the start would join the text to it).
+      filterTransaction: (tr) => !tr.docChanged || tr.doc.firstChild?.content.size === 0,
+      appendTransaction: (_trs, _old, state) => {
+        const bodyStart = state.doc.firstChild.nodeSize;
+        const { from, $to, empty } = state.selection;
+        if (from >= bodyStart) return null;
+        const $body = state.doc.resolve(bodyStart);
+        const selection = empty || $to.pos <= bodyStart ? TextSelection.near(state.doc.resolve(bodyStart + 1)) : TextSelection.between($body, $to);
+        return state.tr.setSelection(selection).setMeta('addToHistory', false);
+      },
+    }),
+  ],
+});
+
 const BlurSelection = Extension.create({
   name: 'blurSelection',
   addProseMirrorPlugins: () => [
@@ -647,11 +670,13 @@ function suggestionPopup(editorDom) {
  *   onFold?: (headings: string[]) => void,
  *   onZoom?: (step: -1 | 0 | 1) => void,
  *   editable?: boolean,
+ *   untitled?: boolean,
  *   label?: string,
  * }} options
  *   folded / onFold: the headings whose sections are collapsed (a view setting the app keeps);
  *   onZoom: ⇧⌘. bigger, ⇧⌘, smaller, ⇧⌘0 default text size.
  *   editable: false shows the text read-only (a meeting's summary or transcript); label names it.
+ *   untitled: text without a title line (a meeting's summary or transcript, edited).
  */
 export function createNoteEditor(options) {
   let changeTimer = 0;
@@ -766,6 +791,7 @@ export function createNoteEditor(options) {
   }
 
   const editable = options.editable !== false;
+  const untitled = Boolean(options.untitled) || !editable;
   editor = new Editor({
     element: options.element,
     editable,
@@ -796,6 +822,7 @@ export function createNoteEditor(options) {
       appleKeys,
       Extension.create({ name: 'fold', addProseMirrorPlugins: () => [foldPlugin((texts) => options.onFold?.(texts))] }),
       BlurSelection,
+      ...(untitled ? [Untitled] : []),
       escape,
       Placeholder.configure({
         showOnlyCurrent: false,
@@ -809,7 +836,7 @@ export function createNoteEditor(options) {
     ],
     editorProps: {
       attributes: {
-        class: editable ? 'note-body' : 'note-body note-readonly',
+        class: ['note-body', untitled ? 'note-untitled' : '', editable ? '' : 'note-readonly'].filter(Boolean).join(' '),
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': options.label ?? 'Note text',
@@ -1202,14 +1229,33 @@ export function createNoteEditor(options) {
     /**
      * Copies the selection (or the whole note, title included) to the clipboard:
      * 'rich' as it looks (HTML, plus plain text), 'markdown' as the Markdown the note is saved as.
+     * `sections` (a meeting's Summary and Transcript) follow the whole note, each under its own
+     * heading, with the note's body under `bodyHeading`; their headings move one level down, so
+     * they stay inside their section. A selection is copied alone.
      * @param {'rich' | 'markdown'} format
+     * @param {{ bodyHeading?: string, sections?: { heading: string, markdown: string }[] }} [extra]
      */
-    async copy(format) {
+    async copy(format, extra = {}) {
       const { state, view } = editor;
-      const slice = state.selection.empty ? state.doc.slice(0, state.doc.content.size) : state.selection.content();
+      const whole = state.selection.empty;
+      let slice = whole ? state.doc.slice(0, state.doc.content.size) : state.selection.content();
+      // The title line is saved apart from the body; copied, it becomes a heading.
+      const asHeading = (node) => (node.type === 'noteTitle' ? { ...node, type: 'heading', attrs: { level: 1 } } : node);
+      let content = slice.content.toJSON().map(asHeading);
+      const sections = whole ? (extra.sections ?? []).filter((s) => s.markdown.trim()) : [];
+      if (sections.length) {
+        const heading = (text) => ({ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text }] });
+        const lower = (node) => (node.type === 'heading' ? { ...node, attrs: { ...node.attrs, level: Math.min(6, (node.attrs?.level ?? 1) + 1) } } : node);
+        const [title, ...body] = content;
+        const hasBody = body.some((node) => node.content?.length || node.type !== 'paragraph');
+        content = [
+          title,
+          ...(hasBody ? [heading(extra.bodyHeading ?? 'Notes'), ...body.map(lower)] : []),
+          ...sections.flatMap((s) => [heading(s.heading), .../** @type {any} */ (editor).markdown.parse(s.markdown).content.map(lower)]),
+        ];
+        slice = new Slice(Fragment.fromJSON(state.schema, content), 0, 0);
+      }
       if (format === 'markdown') {
-        // The title line is saved apart from the body; copied, it becomes a heading.
-        const content = slice.content.toJSON().map((node) => (node.type === 'noteTitle' ? { ...node, type: 'heading', attrs: { level: 1 } } : node));
         const markdown = /** @type {any} */ (editor).markdown.serialize({ type: 'doc', content }).trim();
         return navigator.clipboard.writeText(markdown);
       }

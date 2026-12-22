@@ -14,7 +14,7 @@ A simple, friendly to-do app that runs in your browser and saves your tasks and 
 - Completed tasks disappear (with Undo). Turn on **Show completed tasks** in the Filters menu to see them
 - **Celebrations:** completing a task plays a short random animation with the dog from the logo (it wags, tilts its head, jumps, runs across, or throws bones) and a short bark. Turn the animation or the sound off on its own in Settings › Celebrations ([spec](docs/specs/celebrations.md))
 - **Notes** next to tasks (Tasks | Notes switch in the top bar), with the same fields and tags, sorting by last edit or creation date, formatting and shortcuts like Apple Notes, pasted screenshots, checklist items you can turn into tasks, and several notes open at once, each in its own window. Each note is a Markdown file other apps can open ([details](#notes))
-- **Meetings recorded with [Yogurt](https://github.com/FrigadeHQ/yogurt):** when Yogurt saves its meetings to the same `notes/` folder, they show up with a 🎙 and the time. A note you wrote during the meeting is suggested for joining it; the joined note has tabs **My notes · Summary · Transcript**, and you can replace Yogurt's transcript with one from Zoom, Meet or Gemini ([details](#meetings-recorded-with-yogurt), [spec](docs/specs/meetings.md))
+- **Meetings recorded with [Yogurt](https://github.com/FrigadeHQ/yogurt):** when Yogurt saves its meetings to the same `notes/` folder, they show up with a 🎙 and the time. A note you wrote during the meeting is suggested for joining it; the joined note has tabs **My notes · Summary · Transcript**, all three editable (your changes to the summary and transcript are saved as your own copy, Yogurt's file isn't touched), and you can replace Yogurt's transcript with one from Zoom, Meet or Gemini ([details](#meetings-recorded-with-yogurt), [spec](docs/specs/meetings.md))
 - Light and dark mode (follows the system; change it in Settings), keyboard shortcuts, works offline, installable as an app
 - **On a phone:** swipe a task right to complete it or left to delete it (both with Undo), press and hold to drag it, a **+** button to add from anywhere in the list, and menus that open as sheets from the bottom. On iPhone, add TuDú to the Home Screen so Safari keeps your data ([spec](docs/specs/mobile.md))
 
@@ -97,11 +97,12 @@ In Yogurt, turn on saving a copy of each meeting to a folder and pick TuDú's `n
 
 - **Write your notes in TuDú during the meeting**, in a new note as usual. Yogurt writes its file when the recording ends; when you come back to TuDú the meeting shows up in the list with a microphone and its time.
 - **Joining:** under the meeting, TuDú asks “Same meeting as “Your note”?” (a note created from 15 minutes before it started until it ended). **Join** links them: one row in the list, your note's text and fields, the meeting's title if your note still had the date as title, and the meeting's fields it lacked. **No** stops asking for that note. The same suggestion shows inside the open note (Join / Not this one), and the microphone button in a note's header joins it to any meeting by hand. Undo works for all of them.
-- **Tabs** in a joined note: **My notes** (your text, editable), **Summary** (Yogurt's summary and the notes you typed in Yogurt) and **Transcript**, both read-only. ←/→ move between tabs. Opening a meeting nobody joined yet shows an empty My notes: what you write there becomes your note for it.
+- **Tabs** in a joined note: **My notes** (your text), **Summary** (Yogurt's summary and the notes you typed in Yogurt) and **Transcript**, all three editable with the same editor (toolbar, `#`/`@`, images, Make task). ←/→ move between tabs. **Copy** copies all three together (title, then My notes, Summary and Transcript, each under its heading), formatted or as Markdown; with text selected in the tab you're on, it copies just that. Opening a meeting nobody joined yet shows an empty My notes: what you write there becomes your note for it.
+- **Editing the summary or transcript** saves your own copy next to the note's images on the first change (the line above the text says “Your summary · Yogurt’s stays as it was”); later changes in Yogurt don't overwrite it. **Use Yogurt’s summary** / **Use Yogurt’s transcript** goes back to Yogurt's, with Undo (your copy's file stays). Search, Copy and the list use your copy.
 - **Replace transcript…** on the Transcript tab: paste one from Zoom, Google Meet, Gemini or anywhere else. Captions from a `.vtt` or `.srt` file are tidied into turns (speaker, time, words); anything else is kept as pasted. It's saved next to the note's images and shown instead of Yogurt's; **Use Yogurt’s transcript** goes back. Yogurt's summary was written from its own transcript and isn't redone.
 - **Separate from meeting** (on the meeting's line) makes it a plain note again. Deleting a joined note from the list deletes the meeting's file too (it stays in Yogurt), with Undo; from the note's own window it deletes only your note.
 - **Filters › Type:** All, Notes or Meetings. Search also finds a meeting by its summary and transcript.
-- TuDú never changes Yogurt's file: Yogurt rewrites it when the meeting changes there (a renamed speaker, a new summary), and TuDú shows the new version.
+- TuDú never changes Yogurt's file: Yogurt rewrites it when the meeting changes there (a renamed speaker, a new summary), and TuDú shows the new version (unless you have your own copy of that part).
 
 ## Using TuDú from an AI assistant (MCP server)
 
@@ -121,9 +122,9 @@ Then ask Claude things like "what's overdue?", "find my notes about the ClientX 
 | Tools | What they do |
 |---|---|
 | `list_tasks`, `list_fields`, `run_view` | Read tasks (filters, search, details by id), fields and their values, your saved views |
-| `search_notes`, `get_notes` | Find notes (titles, fields and short snippets only), then read up to 5 at a time, whole or only the matching sections |
+| `search_notes`, `get_notes` | Find notes (titles, fields and short snippets only), then read up to 5 at a time, whole or only the matching sections. A meeting recorded with Yogurt is one note: your notes plus its summary and transcript (your edited copies when you have them); the transcript is read only when asked for |
 | `quick_add`, `update_task`, `complete_task`, `add_subtask`, `add_comment` | Prepare task changes |
-| `create_note`, `append_to_note`, `update_note`, `note_to_tasks` | Prepare note changes (`update_note` replaces one exact passage) |
+| `create_note`, `append_to_note`, `update_note`, `note_to_tasks` | Prepare note changes (`update_note` replaces one exact passage). For a meeting, `part` picks your notes, its summary or its transcript; changes to the summary or transcript are saved as your own copy, and Yogurt's file is never written |
 | `add_field` | Prepare a new field (pick-list, date or text) |
 | `apply_changes` | Write prepared changes, after you confirm |
 
@@ -148,7 +149,7 @@ Spec: [docs/specs/mcp.md](docs/specs/mcp.md).
 | Place | What |
 |---|---|
 | `todos.json` in your chosen folder | Tasks, fields (with the order of their groups) and views. Plain JSON, so it works with Time Machine and iCloud Drive |
-| `notes/*.md` in your chosen folder | One Markdown file per note; images and pasted meeting transcripts in `notes/attachments/`. Meeting files Yogurt writes live here too (TuDú reads them, never changes them) |
+| `notes/*.md` in your chosen folder | One Markdown file per note; images and your meeting summaries and transcripts (edited or pasted) in `notes/attachments/`. Meeting files Yogurt writes live here too (TuDú reads them, never changes them) |
 | `.tudu-backups/` in your chosen folder | Copies of files from before the MCP server changed them, or from a conflict between TuDú and another app. Pruned automatically (7 days, at most 20) |
 | Browser storage (`localStorage`, IndexedDB) | A safety copy of tasks, updated instantly. Without a folder (and in Safari/Firefox), also your notes and their images |
 
@@ -168,7 +169,8 @@ pinned: false
 project: ClientX          # a list, [ClientX, Home], when the field allows several
 owner: Ana
 meeting: 4f1c…            # joined to the Yogurt meeting with this yogurt-id (optional)
-transcript: attachments/kickoff-transcript.md   # a pasted transcript, shown instead of Yogurt's (optional)
+summary: attachments/kickoff-summary.md         # your edited summary, shown instead of Yogurt's (optional)
+transcript: attachments/kickoff-transcript.md   # your edited or pasted transcript, likewise (optional)
 not-meeting: [9b2e…]      # meetings you said No to for this note (optional)
 ---
 
@@ -226,7 +228,7 @@ src/
   store.js            State, change notifications, debounced saving; notes saved file by file; reloads and conflict backups when other apps change the files; merges with other TuDú windows
   connector.js        Puts the MCP connector in the folder and keeps it current; the Terminal setup line
   app.js              Wiring, keyboard shortcuts
-  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; group-drag.js: drag a group or column to reorder groups; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, meetings in notes (meeting.js: suggestions, tabs, Replace transcript), note windows (note-window.js: opening them, which notes have one, keeping windows in step), celebrations (celebrate.js: the dog)
+  ui/                 Rendering (drag.js: pointer-based drag to reorder, with press-and-hold on touch; group-drag.js: drag a group or column to reorder groups; swipe.js: swipe a task to complete or delete it): top bar (appbar.js), theme, settings (settings-*.js: fields & tags, storage, MCP connector, celebrations, about), toolbar/filters, quick add, task list/board, task panel, note list, note panel, meetings in notes (meeting.js: suggestions, tabs, editing Summary and Transcript, Replace transcript), note windows (note-window.js: opening them, which notes have one, keeping windows in step), celebrations (celebrate.js: the dog)
 mcp/                  Local MCP server (Node, no dependencies), built into vendor/tudu-mcp.mjs
   server.js           MCP over stdio (JSON-RPC), confirmation dialog, apply
   setup.js            `setup claude|json`: register with Claude Code, or print the JSON entry

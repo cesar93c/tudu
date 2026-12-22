@@ -4283,10 +4283,11 @@ body.note-window #tasks {
 .note-readonly.note-body {
   min-height: 0;
 }
-.note-readonly .note-title-line {
+/* Summary and Transcript (read-only, or edited): no title line. */
+.note-untitled .note-title-line {
   display: none;
 }
-.note-readonly.note-body > .note-title-line + * {
+.note-untitled.note-body > .note-title-line + * {
   margin-top: 0;
 }
 /* Replace transcript */

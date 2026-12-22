@@ -10,7 +10,7 @@ import { addNote } from '../src/notes.js';
 import { createServer, folderFrom } from '../mcp/server.js';
 import { checklistItems } from '../mcp/changes.js';
 import { runView, sectionsOf } from '../mcp/read.js';
-import { commit } from '../mcp/folder.js';
+import { commit, fileId, loadFolder, plannedWrites } from '../mcp/folder.js';
 
 const today = '2026-12-05';
 
@@ -370,5 +370,149 @@ test('commit refuses paths outside the folder and prunes old backups', () => {
   const left = backups(root).sort();
   assert.deepEqual(left, ['2026-12-05T12-00-00-000Z', 'keep-this-folder']);
   assert.equal(read(root, 'notes/New.md'), 'hello');
+  rmSync(root, { recursive: true });
+});
+
+// ---- Meetings recorded by Yogurt ----------------------------------------------------
+
+/** A Yogurt meeting file (made up), as Yogurt's "save a copy to a folder" writes it. */
+const yogurtFile = (id, title, words) => `---
+yogurt-id: ${id}
+date: 2026-12-04T14:00
+end: 2026-12-04T14:45
+event-title: ${title}
+attendees:
+  - Ana
+---
+
+# ${title}
+
+4 de diciembre de 2026, 14:00
+
+## Presupuesto
+
+- Ana manda el brief el viernes
+- [ ] Revisar números
+
+## Transcripción
+
+**Ana** (00:12)
+
+${words}
+`;
+
+/**
+ * makeFolder plus two meetings: "Kickoff call", joined to the user's note n-mine, which has its
+ * own edited summary; and "Retro", which nobody joined yet.
+ */
+function makeMeetingFolder() {
+  const root = makeFolder();
+  writeFileSync(join(root, 'notes', '2026-12-04 1400 Kickoff call.md'), yogurtFile('mtg-1', 'Kickoff call', 'Arranquemos con el presupuesto.'));
+  writeFileSync(join(root, 'notes', '2026-12-04 1600 Retro.md'), yogurtFile('mtg-2', 'Retro', 'Hablemos de la retro.'));
+  writeFileSync(
+    join(root, 'notes', 'Kickoff call.md'),
+    '---\nid: n-mine\ntitle: Kickoff call\ncreated: 2026-12-04T14:01:00.000Z\nupdated: 2026-12-04T15:00:00.000Z\npinned: false\nmeeting: mtg-1\nsummary: attachments/kickoff-call-summary.md\n---\n\nLlamar a contabilidad\n',
+  );
+  mkdirSync(join(root, 'notes', 'attachments'));
+  writeFileSync(join(root, 'notes', 'attachments', 'kickoff-call-summary.md'), '## Presupuesto\n\n- Ana manda el brief el lunes (corregido)\n');
+  return root;
+}
+
+test('meetings: listed once, found by their summary and transcript, with the user’s copies', async () => {
+  const root = makeMeetingFolder();
+  const { tool } = await connect(root);
+  const all = (await tool('search_notes')).json();
+  assert.equal(all.total, 5, 'the joined meeting is one note (the user’s), the loose one shows on its own');
+  const kickoff = all.notes.find((n) => n.id === 'n-mine');
+  assert.equal(kickoff.meeting.title, 'Kickoff call');
+  assert.equal(kickoff.meeting.start, '2026-12-04T14:00');
+  assert.match(kickoff.meeting.summary.from, /the user/);
+  assert.equal(kickoff.meeting.transcript.from, 'Yogurt');
+  assert.ok(kickoff.meeting.transcript.tokens > 0);
+  assert.ok(!all.notes.some((n) => n.id !== 'n-mine' && n.title === 'Kickoff call'));
+
+  const corrected = (await tool('search_notes', { query: 'corregido' })).json();
+  assert.deepEqual(corrected.notes.map((n) => n.id), ['n-mine']);
+  assert.match(corrected.notes[0].snippets[0], /^\[Summary\] /);
+  assert.equal((await tool('search_notes', { query: 'viernes' })).json().notes.filter((n) => n.id === 'n-mine').length, 0, 'the user’s summary replaces Yogurt’s');
+  const said = (await tool('search_notes', { query: 'arranquemos' })).json();
+  assert.deepEqual(said.notes.map((n) => n.id), ['n-mine']);
+  assert.match(said.notes[0].snippets[0], /^\[Transcript\] /);
+  rmSync(root, { recursive: true });
+});
+
+test('meetings: get_notes gives the notes and summary, the transcript only when asked', async () => {
+  const root = makeMeetingFolder();
+  const { tool } = await connect(root);
+  const [mine] = (await tool('get_notes', { ids: ['n-mine'] })).json().notes;
+  assert.equal(mine.markdown, 'Llamar a contabilidad\n');
+  assert.match(mine.summary, /corregido/);
+  assert.equal(mine.transcript, undefined);
+  assert.match(mine.transcriptLeftOut, /parts \["transcript"\]/);
+  const [withTranscript] = (await tool('get_notes', { ids: ['n-mine'], parts: ['transcript'] })).json().notes;
+  assert.match(withTranscript.transcript, /Arranquemos/);
+  assert.equal(withTranscript.markdown, undefined);
+  const yogurtNote = (await tool('search_notes', { query: 'retro' })).json().notes[0];
+  assert.equal(yogurtNote.id, fileId('2026-12-04 1600 Retro.md'), 'a file with no id keeps one between calls');
+  assert.match(yogurtNote.id, /^file-[0-9a-f]{8}$/);
+  // Yogurt's file of a joined meeting stands for the user's note.
+  const [byFile] = (await tool('get_notes', { ids: [fileId('2026-12-04 1400 Kickoff call.md')] })).json().notes;
+  assert.equal(byFile.id, 'n-mine');
+  const [sections] = (await tool('get_notes', { ids: ['n-mine'], mode: 'sections', query: 'presupuesto' })).json().notes;
+  assert.deepEqual(sections.sections.map((s) => s.part), ['summary', 'transcript']);
+  assert.match((await tool('get_notes', { ids: ['n-mine'], parts: ['nope'] })).text, /Unknown part/);
+  const [loose] = (await tool('get_notes', { ids: [yogurtNote.id] })).json().notes;
+  assert.equal(loose.title, 'Retro');
+  assert.equal(loose.markdown, '', 'nobody wrote notes for it yet');
+  assert.match(loose.summary, /viernes/);
+  rmSync(root, { recursive: true });
+});
+
+test('meetings: changes go to the user’s note and copies, never to Yogurt’s file', async () => {
+  const root = makeMeetingFolder();
+  const yogurt1 = read(root, 'notes/2026-12-04 1400 Kickoff call.md');
+  const yogurt2 = read(root, 'notes/2026-12-04 1600 Retro.md');
+  const { tool } = await connect(root);
+  const ids = Object.fromEntries((await tool('search_notes')).json().notes.map((n) => [n.title, n.id]));
+
+  // Editing the user's summary copy, and the transcript (no copy yet: one is made from Yogurt's).
+  const summary = await tool('update_note', { id: 'n-mine', part: 'summary', find: 'lunes (corregido)', replace: 'martes' });
+  assert.ok(!summary.isError, summary.text);
+  assert.match(summary.text, /In the summary:/);
+  const transcript = await tool('append_to_note', { id: 'n-mine', part: 'transcript', markdown: '**Cesar** (00:30)\n\nDale.' });
+  assert.match(transcript.text, /Saved as the user’s own copy of the transcript/);
+  // Retro: nobody joined it, so adding to it starts the user's note, joined.
+  const retro = await tool('append_to_note', { id: ids.Retro, markdown: '- [ ] Mandar resumen' });
+  assert.match(retro.text, /Starts the user’s note for this meeting/);
+  const applied = await tool('apply_changes', { ids: [summary, transcript, retro].map((r) => changeId(r.text)) });
+  assert.ok(!applied.isError, applied.text);
+
+  assert.equal(read(root, 'notes/2026-12-04 1400 Kickoff call.md'), yogurt1, 'Yogurt’s files are untouched');
+  assert.equal(read(root, 'notes/2026-12-04 1600 Retro.md'), yogurt2);
+  assert.equal(read(root, 'notes/attachments/kickoff-call-summary.md'), '## Presupuesto\n\n- Ana manda el brief el martes\n');
+  assert.match(read(root, 'notes/attachments/kickoff-call-transcript.md'), /Arranquemos con el presupuesto\.\n\n\*\*Cesar\*\* \(00:30\)\n\nDale\.\n$/);
+  const mine = read(root, 'notes/Kickoff call.md');
+  assert.match(mine, /^summary: attachments\/kickoff-call-summary\.md$/m);
+  assert.match(mine, /^transcript: attachments\/kickoff-call-transcript\.md$/m);
+  assert.match(mine, /Llamar a contabilidad\n$/, 'the user’s notes unchanged');
+  const retroNote = read(root, 'notes/Retro.md');
+  assert.match(retroNote, /^meeting: mtg-2$/m);
+  assert.match(retroNote, /- \[ \] Mandar resumen/);
+  // Now joined: the meeting shows once, as the new note.
+  assert.equal((await tool('search_notes', { query: 'retro' })).json().notes.length, 1);
+
+  assert.match((await tool('update_note', { id: 'n-groc', part: 'summary', find: 'x', replace: 'y' })).text, /isn’t a meeting/);
+  const tasks = await tool('note_to_tasks', { id: 'n-mine', part: 'summary' });
+  assert.match(tasks.text, /has no unchecked checklist items/, 'the user’s summary has none');
+  const fromYogurt = await tool('note_to_tasks', { id: ids.Retro, part: 'summary' });
+  assert.match(fromYogurt.text, /New task: “Revisar números”/);
+  rmSync(root, { recursive: true });
+});
+
+test('the connector refuses to write a Yogurt meeting file', () => {
+  const root = makeMeetingFolder();
+  const loaded = loadFolder(root);
+  const file = loaded.data.notes.find((n) => n.file === '2026-12-04 1600 Retro.md');
+  assert.throws(() => plannedWrites(loaded, [/** @type {any} */ (file).id]), /Yogurt.s meeting file/);
   rmSync(root, { recursive: true });
 });

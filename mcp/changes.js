@@ -8,11 +8,21 @@ import { splitPastedLines } from '../src/paste.js';
 import { parseQuickAdd } from '../src/quickadd.js';
 import { normalize } from '../src/search.js';
 import { UserError, clip, dateFrom, fieldByName, optionByLabel, valuesText } from './common.js';
+import { PARTS, meetingView, noteToChange, setOwnCopy } from './meetings.js';
 
 /** @typedef {import('../src/model.js').Data} Data */
+/** @typedef {import('../src/notes.js').Note} Note */
 /** @typedef {{ tool: string, args: any }} Op */
-/** @typedef {{ today: string, now: string }} Ctx */
-/** @typedef {{ summary: string[], notes: string[] }} Result  notes: ids of the notes whose files change */
+/**
+ * @typedef {{ today: string, now: string, own?: import('./meetings.js').OwnTexts, attachments?: Set<string> }} Ctx
+ *   own / attachments: the user's copies of meeting summaries and transcripts, and the names taken
+ *   in notes/attachments/ (see meetings.js).
+ */
+/**
+ * @typedef {{ summary: string[], notes: string[], files?: { path: string, text: string }[] }} Result
+ *   notes: ids of the notes whose files change. files: other files to write (the user's copies of a
+ *   meeting's summary or transcript), by path in the folder.
+ */
 
 export const CHANGE_TTL_MS = 30 * 60 * 1000;
 const PREVIEW = 600; // characters of note text shown in a summary
@@ -136,6 +146,41 @@ function noteById(data, id) {
   return note;
 }
 
+/**
+ * The note a change goes to, and the text of the part it changes. Yogurt's meeting file is never
+ * changed: its id stands for the user's note joined to it, started (joined) when there's none yet.
+ * `part` "summary" or "transcript" is a meeting's: the user's own copy if they have one, else
+ * Yogurt's (changing it saves the user's copy).
+ * @param {Data} data @param {string} id @param {unknown} part @param {Ctx} ctx
+ */
+function target(data, id, part, ctx) {
+  const kind = /** @type {import('./meetings.js').Part} */ (part ?? 'notes');
+  if (!PARTS.includes(kind)) throw new UserError(`Unknown part ${quote(String(part))}: use ${PARTS.join(', ')}.`);
+  const { note, started } = noteToChange(data, noteById(data, id), ctx.now);
+  const shown = meetingView(data, ctx.own ?? {}).meetingOf(note);
+  if (kind !== 'notes' && !shown) throw new UserError(`Note ${quote(note.title)} isn’t a meeting: it has no ${kind}. Leave "part" out to change its text.`);
+  const where = !shown ? `Note ${quote(note.title)}` : kind === 'notes' ? `Meeting ${quote(note.title)}, your notes` : `Meeting ${quote(note.title)}, ${kind}`;
+  const lines = [
+    ...(started ? [`  (Starts the user’s note for this meeting, joined to it: Yogurt’s file is never changed.)`] : []),
+    ...(kind !== 'notes' && shown && !shown.yours[kind] ? [`  (Saved as the user’s own copy of the ${kind}; Yogurt’s file isn’t changed.)`] : []),
+  ];
+  return {
+    note,
+    kind,
+    where,
+    lines,
+    text: !shown ? note.body : kind === 'notes' ? note.body : shown[kind],
+    /** Writes the part's new text. @param {string} text @returns {Result['files']} */
+    set(text) {
+      if (kind === 'notes') {
+        note.body = text;
+        return [];
+      }
+      return [setOwnCopy(note, kind, text, { own: (ctx.own ??= {}), attachments: (ctx.attachments ??= new Set()) })];
+    },
+  };
+}
+
 const quote = (text) => `“${text}”`;
 const withValues = (data, item) => (valuesText(data, item) ? ` — ${valuesText(data, item)}` : '');
 
@@ -240,15 +285,15 @@ function bodyPreview(text) {
   return [`  Text (${lines} line${lines === 1 ? '' : 's'}):`, ...clip(text.trim(), PREVIEW).split('\n').map((l) => `  | ${l}`)];
 }
 
-/** @param {Data} data @param {{ id: string, markdown: string }} args @param {Ctx} ctx */
-function appendToNote(data, { id, markdown }, ctx) {
-  const note = noteById(data, id);
+/** @param {Data} data @param {{ id: string, markdown: string, part?: string }} args @param {Ctx} ctx */
+function appendToNote(data, { id, markdown, part }, ctx) {
+  const at = target(data, id, part, ctx);
   const added = String(markdown ?? '').trim();
   if (!added) throw new UserError('Nothing to add.');
-  const body = note.body.replace(/\s+$/, '');
-  note.body = body ? `${body}\n\n${added}\n` : `${added}\n`;
-  note.updated = ctx.now;
-  return { summary: [`Note ${quote(note.title)}: add at the end`, ...bodyPreview(added)], notes: [note.id] };
+  const body = at.text.replace(/\s+$/, '');
+  const files = at.set(body ? `${body}\n\n${added}\n` : `${added}\n`);
+  at.note.updated = ctx.now;
+  return { summary: [`${at.where}: add at the end`, ...at.lines, ...bodyPreview(added)], notes: [at.note.id], files };
 }
 
 /**
@@ -258,20 +303,25 @@ function appendToNote(data, { id, markdown }, ctx) {
  * @param {Ctx} ctx
  */
 function updateNote(data, args, ctx) {
-  const note = noteById(data, args.id);
+  const at = target(data, args.id, args.part, ctx);
+  const { note } = at;
   const name = quote(note.title);
   const lines = [];
+  /** @type {Result['files']} */
+  let files = [];
   if (args.find !== undefined) {
     if (typeof args.replace !== 'string') throw new UserError('"find" needs "replace" (use "" to delete the passage).');
     const find = String(args.find);
     if (!find) throw new UserError('"find" is empty.');
-    const count = note.body.split(find).length - 1;
+    const what = at.kind === 'notes' ? 'the note' : `the ${at.kind}`;
+    const count = at.text.split(find).length - 1;
     if (count !== 1) {
       throw new UserError(
-        count ? `The passage appears ${count} times in the note: include more of the text around it so it appears once.` : 'The passage isn’t in the note (it must match exactly, as returned by get_notes).',
+        count ? `The passage appears ${count} times in ${what}: include more of the text around it so it appears once.` : `The passage isn’t in ${what} (it must match exactly, as returned by get_notes).`,
       );
     }
-    note.body = note.body.replace(find, () => /** @type {string} */ (args.replace));
+    files = at.set(at.text.replace(find, () => /** @type {string} */ (args.replace)));
+    if (at.kind !== 'notes') lines.push(`In the ${at.kind}:`, ...at.lines.map((l) => l.trim()));
     lines.push('Replace:', ...clip(find, PREVIEW).split('\n').map((l) => `  - ${l}`), 'With:', ...(args.replace ? clip(args.replace, PREVIEW).split('\n').map((l) => `  + ${l}`) : ['  (nothing: the passage is removed)']));
   }
   if (typeof args.title === 'string' && args.title.trim() && args.title.trim() !== note.title) {
@@ -285,7 +335,8 @@ function updateNote(data, args, ctx) {
   lines.push(...changeValues(data, note, args.fields, ctx, 'set'), ...changeValues(data, note, args.add, ctx, 'add'), ...changeValues(data, note, args.remove, ctx, 'remove'));
   if (!lines.length) throw new UserError(`Nothing would change in note ${name}.`);
   note.updated = ctx.now;
-  return { summary: [`Note ${name}:`, ...lines.map((l) => `  ${l}`)], notes: [note.id] };
+  const started = at.lines.filter((l) => l.includes('Starts the user’s note'));
+  return { summary: [`${at.where.replace(/, (your notes|summary|transcript)$/, '')}:`, ...started, ...lines.map((l) => `  ${l}`)], notes: [note.id], files };
 }
 
 /** Unchecked checklist items of a body: "- [ ] Call Ana" → "Call Ana". @param {string} body */
@@ -293,11 +344,18 @@ export function checklistItems(body) {
   return [...body.matchAll(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
 }
 
-/** @param {Data} data @param {{ id: string, items?: string[] }} args @param {Ctx} ctx */
-function noteToTasks(data, { id, items }, ctx) {
-  const note = noteById(data, id);
-  const all = checklistItems(note.body);
-  if (!all.length) throw new UserError(`Note ${quote(note.title)} has no unchecked checklist items.`);
+/** @param {Data} data @param {{ id: string, items?: string[], part?: string }} args @param {Ctx} ctx */
+function noteToTasks(data, { id, items, part }, ctx) {
+  // Reads only: a meeting's id doesn't start a note of the user's here.
+  const found = noteById(data, id);
+  const view = meetingView(data, ctx.own ?? {});
+  const note = view.resolve(found);
+  const kind = part ?? 'notes';
+  if (!PARTS.includes(kind)) throw new UserError(`Unknown part ${quote(String(part))}: use ${PARTS.join(', ')}.`);
+  const shown = view.meetingOf(note);
+  if (kind !== 'notes' && !shown) throw new UserError(`Note ${quote(note.title)} isn’t a meeting: it has no ${kind}.`);
+  const all = checklistItems(shown ? shown[kind] : note.body);
+  if (!all.length) throw new UserError(`${kind === 'notes' ? `Note ${quote(note.title)}` : `The ${kind} of ${quote(note.title)}`} has no unchecked checklist items.`);
   let chosen = all;
   if (Array.isArray(items) && items.length) {
     chosen = items.map((wanted) => {
