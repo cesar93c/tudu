@@ -468,6 +468,8 @@ document.addEventListener('keydown', (event) => {
     ctx.createNote();
   } else if (event.key === '/') {
     event.preventDefault();
+    // In focus mode search is hidden with the rest of the page: leave the note first.
+    if (document.body.classList.contains('note-focus')) closeNote(ctx, { restoreFocus: false });
     search.focus();
   }
 });

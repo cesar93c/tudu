@@ -18,12 +18,13 @@ import { deleteNote, formatEdited } from './note-list.js';
 import { createTasks } from './quick-add.js';
 import { autoGrow, fieldRow } from './task-panel.js';
 import { closeMeetingParts, joinButton, meetingCopy, meetingParts, refreshMeetingParts } from './meeting.js';
+import { focusMode, onFocusModeChange, setPageFocus, watchWriting } from './focus-mode.js';
 
 /**
  * @typedef {{ noteId: string, mode: 'inline' | 'drawer' | 'window', root: HTMLElement,
  *   parts: { title: HTMLElement, head: HTMLElement, fields: HTMLElement, body: HTMLElement, foot: HTMLElement,
  *     meeting: HTMLElement, tabs: HTMLElement, extra: HTMLElement, handle: HTMLElement | null },
- *   api: any, order: string[], unlisten?: () => void, meeting?: import('./meeting.js').MeetingState,
+ *   api: any, order: string[], unlisten?: () => void, unwatch?: () => void, meeting?: import('./meeting.js').MeetingState,
  *   kit?: ReturnType<typeof editorKit> }} OpenNote
  *   (`order`: the list order when the note opened, kept while it's open so rows don't jump as it's edited.
  *   `meeting`: its tabs, when it's joined to a meeting recorded by Yogurt (see meeting.js).
@@ -96,6 +97,15 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
   const root = mode === 'drawer' ? dialog() : h('div', { class: mode === 'window' ? 'note-open note-window-root' : 'note-open', role: 'region' });
   open = { noteId, mode, root, parts: buildParts(root, noteId, mode), api: null, order: sortNotes(ctx.store.data.notes, ctx.ui.config.sortBy).map((n) => n.id) };
   open.kit = editorKit(open, noteId, ctx);
+  // Focus mode (focus-mode.js): the controls fade while typing; in the list or the board's panel
+  // the page shows only the note.
+  open.unwatch = watchWriting(root);
+  if (mode !== 'window') setPageFocus(focusMode());
+  onFocusModeChange(() => {
+    if (!open) return;
+    if (open.mode !== 'window') setPageFocus(focusMode());
+    refreshNote(ctx);
+  });
   mountEditor(open, note, ctx, focusBody);
 
   if (mode === 'window') {
@@ -119,7 +129,10 @@ export function openNote(ctx, noteId, { focusBody = false } = {}) {
     });
     open.unlisten = foldOnClickOutside(ctx, root);
     ctx.render(); // the list shows the row expanded, and refreshes the note's header and fields
-    root.scrollIntoView({ block: 'nearest' });
+    // In focus mode the note is all there is: start at its top.
+    const scroller = document.querySelector('.main');
+    if (focusMode() && scroller) scroller.scrollTop = 0;
+    else root.scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -180,12 +193,15 @@ export function closeNote(ctx, { restoreFocus = true } = {}) {
   const { noteId, mode } = open;
   open.api?.destroy(); // sends the last keystrokes
   open.unlisten?.();
+  open.unwatch?.();
   closeMeetingParts(open);
   open = null;
   if (mode === 'drawer' && dialog().open) dialog().close();
   const note = getNote(ctx.store.data, noteId);
   if (note?.draft) ctx.store.update((data) => removeNote(data, noteId));
   else ctx.render();
+  // The list again, scrolled to where it was (after it's drawn with every row).
+  setPageFocus(false);
   if (!restoreFocus) return;
   const row = document.querySelector(`#tasks li[data-id="${CSS.escape(noteId)}"] .note-title`);
   /** @type {HTMLElement | null} */ (row ?? document.getElementById('quick-add-input'))?.focus();
@@ -474,7 +490,9 @@ export function refreshNote(ctx) {
     open = null;
     was.api?.destroy();
     was.unlisten?.();
+    was.unwatch?.();
     closeMeetingParts(was);
+    setPageFocus(false);
     if (was.mode === 'drawer' && dialog().open) dialog().close();
     return;
   }
@@ -562,15 +580,15 @@ export function refreshNote(ctx) {
     ),
     mode === 'window'
       ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close window', 'data-tip': 'Close window (⌘W)', onclick: () => ctx.closeWindow() }, icon('x'))
-      : h(
-          'button',
-          { type: 'button', class: 'icon-btn', 'aria-label': mode === 'inline' ? 'Fold note' : 'Close', 'data-tip': mode === 'inline' ? 'Fold (Esc)' : 'Close (Esc)', onclick: () => closeNote(ctx) },
-          icon(mode === 'inline' ? 'chevronUp' : 'x'),
-        ),
+      : mode === 'inline' && !focusMode()
+        ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fold note', 'data-tip': 'Fold (Esc)', onclick: () => closeNote(ctx) }, icon('chevronUp'))
+        : // In focus mode the note is the whole page: closing it is going back to the list.
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': mode === 'inline' ? 'Close note' : 'Close', 'data-tip': 'Close (Esc)', onclick: () => closeNote(ctx) }, icon('x')),
   );
 
   // The top shows the title (edited as the text's first line) and folds the note when clicked.
   // In its own window it's just the title: the window doesn't fold.
+  const folds = mode === 'inline' && !focusMode(); // in focus mode the note closes back to the list
   const fold =
     mode === 'window'
       ? h('h1', { class: 'note-open-title note-window-title' }, h('span', { class: 'note-open-title-text' }, title))
@@ -580,11 +598,11 @@ export function refreshNote(ctx) {
             type: 'button',
             class: 'note-open-title',
             'aria-expanded': 'true',
-            title: mode === 'inline' ? 'Fold' : 'Close',
+            title: folds ? 'Fold' : 'Close',
             onclick: () => closeNote(ctx),
           },
           h('span', { class: 'note-open-title-text' }, title),
-          h('span', { class: 'visually-hidden' }, mode === 'inline' ? ' (fold)' : ' (close)'),
+          h('span', { class: 'visually-hidden' }, folds ? ' (fold)' : ' (close)'),
         );
   fill(parts.head,
     h('div', { class: 'note-head-row' }, fold, actions),

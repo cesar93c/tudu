@@ -1,19 +1,21 @@
 // Settings: one dialog for everything occasional, in tabs. Fields & tags (where it opens, unless
 // the data needs a folder: then Storage & backup), Storage & backup (folder, Export/Import),
-// MCP Connector (connecting an AI app) and About (the signature).
+// MCP Connector (connecting an AI app), Notes (focus mode), Celebrations and About (the signature).
 
 import { exportFile, folderSupported, importFile } from '../storage.js';
 import { celebrate, celebrationOn, setCelebration } from './celebrate.js';
 import { clickedBackdrop, fill, h, icon } from './dom.js';
+import { focusMode, setFocusModeOn } from './focus-mode.js';
 import { renderFieldsPane } from './settings-fields.js';
 import { mcpPaneKey, renderMcpPane } from './settings-mcp.js';
 import { getTheme, setTheme } from './theme.js';
 
-/** @typedef {'fields' | 'storage' | 'ai' | 'celebrations' | 'about'} Section */
+/** @typedef {'fields' | 'storage' | 'ai' | 'notes' | 'celebrations' | 'about'} Section */
 const SECTIONS = /** @type {const} */ ([
   { id: 'fields', label: 'Fields & tags', about: 'Describe tasks with fields. Pick-list values work as tags for filters and groups.' },
   { id: 'storage', label: 'Storage & backup', about: 'Where your tasks and notes are saved, and copies of them.' },
   { id: 'ai', label: 'MCP Connector', about: 'Let an AI app that supports MCP (Claude Code, Claude Desktop, Cursor…) read and change your tasks and notes.' },
+  { id: 'notes', label: 'Notes', about: 'How a note looks while you write in it. Remembered in this browser.' },
   { id: 'celebrations', label: 'Celebrations', about: 'When you complete a task, the dog from the logo celebrates. Remembered in this browser.' },
   { id: 'about', label: 'About', about: '' },
 ]);
@@ -173,8 +175,44 @@ function renderPanel(panel, ctx) {
   if (current === 'fields') return renderFieldsPane(panel, ctx);
   if (current === 'ai') return renderMcpPane(panel, ctx);
   if (current === 'storage') return renderStoragePane(panel, ctx);
+  if (current === 'notes') return renderNotesPane(panel);
   if (current === 'celebrations') return renderCelebrationsPane(panel);
   renderAboutPane(panel);
+}
+
+// ---- Notes ------------------------------------------------------------------------
+
+/** Focus mode (docs/specs/focus-mode.md), on or off. @param {HTMLElement} panel */
+function renderNotesPane(panel) {
+  fill(panel,
+    h(
+      'section',
+      { class: 'settings-section', 'aria-labelledby': 'notes-title' },
+      h('h3', { id: 'notes-title' }, 'While you write'),
+      h(
+        'label',
+        { class: 'switch settings-switch' },
+        h('input', {
+          type: 'checkbox',
+          role: 'switch',
+          checked: focusMode(),
+          'aria-describedby': 'focus-mode-detail',
+          onchange: (e) => setFocusModeOn(e.target.checked),
+        }),
+        h('span', { class: 'switch-track', 'aria-hidden': 'true' }),
+        h(
+          'span',
+          { class: 'settings-switch-text' },
+          h('span', null, 'Focus mode'),
+          h(
+            'span',
+            { class: 'muted small', id: 'focus-mode-detail' },
+            'An open note is all you see: the list, top bar and filters go away until you close it (Esc). While you type, the note’s own buttons fade too; move the mouse to bring them back.',
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 // ---- Celebrations -----------------------------------------------------------------

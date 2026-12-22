@@ -204,7 +204,8 @@ export function renderBanner(el, ctx) {
     return fill(el,
       h(
         'div',
-        { class: 'banner' },
+        // A suggestion, not a problem: focus mode (styles.css) leaves it out while a note is open.
+        { class: 'banner banner-tip' },
         folderSupported
           ? h('p', null, h('strong', null, 'Keep your tasks and notes safe. '), 'Pick a folder on your Mac (e.g. Documents/Todos): tasks save there as todos.json, notes as Markdown files in notes/.')
           : h('p', null, 'This browser can’t save to a folder. Tasks and notes are kept in the browser; use ', h('strong', null, 'Export'), ' in Settings for backups, or open the app in Chrome, Edge, Arc or Brave.'),

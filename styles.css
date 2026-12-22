@@ -4347,3 +4347,102 @@ body.note-window #tasks {
 .note-extra[hidden] {
   display: none;
 }
+
+/* ---------- Focus mode (src/ui/focus-mode.js, docs/specs/focus-mode.md) ---------- */
+/* An open note is all there is: the rest of the page goes away until it closes. A storage problem
+   (#banner: Reconnect, Couldn't save) and toasts still show; the folder tip doesn't. */
+body.note-focus .appbar,
+body.note-focus #fab,
+body.note-focus #main-top > :not(#banner),
+body.note-focus #tasks > section:not(:has(li.note.open)),
+body.note-focus #tasks .group-header,
+body.note-focus #tasks .column-header,
+body.note-focus #tasks .group-add,
+body.note-focus #tasks .note-list > li:not(.open),
+body.note-focus #banner > .banner-tip {
+  display: none;
+}
+body.note-focus #main-top {
+  padding: 0;
+}
+body.note-focus #main-top:has(#banner > :not(.banner-tip)) {
+  padding-top: 12px;
+}
+body.note-focus .main > * {
+  max-width: 760px;
+}
+body.note-focus .note.open {
+  margin: 0;
+}
+body.note-focus .note-open {
+  padding: clamp(20px, 6vh, 56px) 0 24px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  animation: note-focus-in 0.22s ease-out;
+}
+/* The board's panel covers the window, with the same column in the middle (its empty sides
+   close it, as clicking beside the panel did). */
+body.note-focus .note-drawer {
+  width: 100vw;
+  padding-inline: max(20px, calc((100vw - 760px) / 2));
+  padding-top: clamp(20px, 6vh, 56px);
+  border: 0;
+  animation: note-focus-in 0.22s ease-out;
+}
+/* The text fills the screen, so there's no height bar (it's back with focus mode off). */
+body.note-focus .note-open .note-resize,
+body.note-focus .note-drawer .note-resize {
+  display: none;
+}
+/* The text fills the rest of the screen, as in a note's own window, so clicking anywhere under it
+   writes there (and doesn't land outside the note, which would close it). */
+body.note-focus .main {
+  padding-bottom: 0;
+}
+body.note-focus #tasks,
+body.note-focus #tasks > section,
+body.note-focus #tasks .note-list,
+body.note-focus #tasks li.note.open,
+body.note-focus .note-open,
+body.note-focus .note-drawer[open],
+body.note-focus :is(.note-open, .note-drawer) .note-editor {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+body.note-focus :is(.note-open, .note-drawer) .note-editor[hidden] {
+  display: none;
+}
+body.note-focus :is(.note-open, .note-drawer) .note-editor-host {
+  flex: 1;
+}
+body.note-focus :is(.note-open, .note-drawer) :is(.note-body, .note-markdown) {
+  min-height: 100%;
+}
+body.note-focus .note-body {
+  font-size: calc(16px * var(--note-zoom, 1));
+}
+@keyframes note-focus-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* While typing, the note's own controls fade away; the mouse brings them back (the meeting's tabs
+   stay: they're part of what's written). Also in a note's own window. */
+:is(.note-open, .note-drawer) :is(.note-head, .note-toolbar, .note-meeting-area, .panel-fields, .panel-foot, .note-extra-head, .note-resize) {
+  transition: opacity 0.25s ease;
+}
+:is(.note-open, .note-drawer).writing :is(.note-head, .note-toolbar, .note-meeting-area, .panel-fields, .panel-foot, .note-extra-head, .note-resize) {
+  opacity: 0;
+  transition-duration: 0.6s;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.note-focus .note-open,
+  body.note-focus .note-drawer {
+    animation: none;
+  }
+}
