@@ -97,7 +97,8 @@ function localTime(ms) {
 /** @param {Shown} shown */
 function meetingOut(shown) {
   const { meeting } = shown;
-  const part = (kind) => ({ from: shown.yours[kind] ? 'the user (edited in TuDú)' : 'Yogurt', tokens: tokens(shown[kind]) });
+  const from = { ai: 'AI (summary by TuDú MCP)', user: 'the user (edited in TuDú)', yogurt: 'Yogurt' };
+  const part = (kind) => ({ from: from[kind === 'summary' ? shown.summaryFrom : shown.yours.transcript ? 'user' : 'yogurt'], tokens: tokens(shown[kind]) });
   return {
     title: meeting.title,
     ...(meeting.start !== null ? { start: localTime(meeting.start) } : {}),
@@ -182,6 +183,7 @@ export function searchNotes(data, today, args = {}, own = {}) {
       const found = shown
         ? [
             ...snippets(shown.notes, query, { max: 3, width: 200 }),
+            ...snippets(shown.yogurtNotes, query, { max: 3, width: 200 }).map((t) => `[Typed in Yogurt] ${t}`),
             ...snippets(shown.summary, query, { max: 3, width: 200 }).map((t) => `[Summary] ${t}`),
             ...snippets(shown.transcript, query, { max: 3, width: 200 }).map((t) => `[Transcript] ${t}`),
           ].slice(0, 3)
@@ -201,7 +203,7 @@ function firstLine(body) {
 
 /**
  * Up to 5 notes: whole (Markdown) or only the sections that match a query. A meeting note also has
- * its Summary and Transcript (`parts`): by default the user's notes and the summary when whole (the
+ * what was typed in Yogurt (with the user's notes), its Summary and Transcript (`parts`): by default the user's notes and the summary when whole (the
  * transcript is long: only when asked for), all three when looking for sections.
  * @param {Data} data @param {string} today
  * @param {{ ids: string[], mode?: 'full' | 'sections', query?: string, parts?: string[] }} args
@@ -232,14 +234,19 @@ export function getNotes(data, today, { ids, mode = 'full', query, parts }, own 
         return { ...head, sections, ...(sections.length ? {} : { note: 'No section matches.' }) };
       }
       const wanted = parts?.length ? parts : mode === 'sections' ? [...PARTS] : ['notes', 'summary'];
+      const typed = wanted.includes('notes'); // what was typed in Yogurt, when not in the notes yet
       const text = { notes: shown.notes, summary: shown.summary, transcript: shown.transcript };
       if (mode === 'sections') {
-        const sections = wanted.flatMap((part) => matches(text[part]).map((t) => ({ part, text: t })));
+        const sections = [
+          ...wanted.flatMap((part) => matches(text[part]).map((t) => ({ part, text: t }))),
+          ...(typed ? matches(shown.yogurtNotes).map((t) => ({ part: 'typed in Yogurt', text: t })) : []),
+        ];
         return { ...head, sections, ...(sections.length ? {} : { note: 'No section matches.' }) };
       }
       return {
         ...head,
         ...(wanted.includes('notes') ? { markdown: shown.notes } : {}),
+        ...(typed && shown.yogurtNotes ? { typedInYogurt: shown.yogurtNotes } : {}),
         ...(wanted.includes('summary') ? { summary: shown.summary } : {}),
         ...(wanted.includes('transcript') ? { transcript: shown.transcript } : {}),
         ...(!wanted.includes('transcript') && shown.transcript.trim()
@@ -247,6 +254,48 @@ export function getNotes(data, today, { ids, mode = 'full', query, parts }, own 
           : {}),
       };
     }),
+  };
+}
+
+export const GLOSSARY_TITLE = 'Glosario de reuniones';
+
+/**
+ * The meetings waiting for an AI summary (see docs/specs/meeting-summaries.md): their transcript
+ * has never been summarized by TuDú MCP, or changed since. No text, only sizes. Also the user's
+ * glossary note (names and terms as they write them), whole, so every summary can use it.
+ * @param {Data} data @param {string} _today
+ * @param {{ glossary?: string, limit?: number }} args
+ * @param {import('./meetings.js').OwnTexts} [own]
+ */
+export function listMeetingsToSummarize(data, _today, { glossary, limit } = {}, own = {}) {
+  const view = meetingView(data, own);
+  const waiting = view
+    .listed()
+    .map((note) => ({ note, shown: view.meetingOf(note) }))
+    .filter((m) => m.shown?.wanted)
+    .sort((a, b) => (a.shown?.meeting.start ?? 0) - (b.shown?.meeting.start ?? 0)); // oldest first
+  const max = limit && limit > 0 ? limit : waiting.length;
+  const title = normalize(String(glossary ?? GLOSSARY_TITLE).trim());
+  const glossaryNote = view.listed().find((n) => !view.meetingOf(n) && normalize(n.title) === title);
+  return {
+    total: waiting.length,
+    transcriptTokens: waiting.reduce((sum, m) => sum + tokens(m.shown?.transcript ?? ''), 0),
+    meetings: waiting.slice(0, max).map(({ note, shown }) => {
+      const s = /** @type {Shown} */ (shown);
+      const { tokens: _size, meeting: _meeting, ...out } = noteOut(data, note, view);
+      return {
+        ...out,
+        ...meetingOut(s),
+        title: (yogurtId(note) ? s.meeting.title : note.title) || s.meeting.title,
+        why: s.wanted === 'changed' ? 'the transcript changed since its AI summary' : 'no AI summary yet',
+        summaryNow: s.summaryFrom === 'ai' ? 'an earlier AI summary' : s.summaryFrom === 'user' ? 'one edited by the user' : 'Yogurt’s',
+        transcriptTokens: tokens(s.transcript),
+      };
+    }),
+    ...(waiting.length > max ? { more: waiting.length - max } : {}),
+    glossary: glossaryNote
+      ? { title: glossaryNote.title, markdown: glossaryNote.body }
+      : `No glossary: the user can keep one as a TuDú note titled “${glossary ?? GLOSSARY_TITLE}” (names, terms and how they’re written).`,
   };
 }
 

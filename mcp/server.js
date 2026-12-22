@@ -23,7 +23,7 @@ import { getNote } from '../src/notes.js';
 import { OPERATIONS, createPending, preview, runOp } from './changes.js';
 import { UserError } from './common.js';
 import { commit, loadFolder, modifiedTime, plannedWrites, tasksJson } from './folder.js';
-import { getNotes, listFields, listTasks, runView, searchNotes } from './read.js';
+import { getNotes, listFields, listMeetingsToSummarize, listTasks, runView, searchNotes } from './read.js';
 import { setup } from './setup.js';
 import { INSTRUCTIONS, PROMPTS, TOOLS, promptMessages } from './tools.js';
 
@@ -37,6 +37,7 @@ const READERS = {
   run_view: ({ data, own }, today, args) => runView(data, today, args, own),
   search_notes: ({ data, own }, today, args) => searchNotes(data, today, args, own),
   get_notes: ({ data, own }, today, args) => getNotes(data, today, args, own),
+  list_meetings_to_summarize: ({ data, own }, today, args) => listMeetingsToSummarize(data, today, args, own),
 };
 
 /**
@@ -85,7 +86,7 @@ export function createServer({ root, confirm = 'dialog', send, log = () => {}, t
       const note = typeof id === 'string' ? getNote(loaded.data, id) : undefined;
       if (note?.file) deps[`notes/${note.file}`] = loaded.times[`notes/${note.file}`] ?? null;
     }
-    for (const file of result.files ?? []) deps[file.path] = loaded.times[file.path] ?? null;
+    for (const path of [...(result.files ?? []).map((f) => f.path), ...(result.reads ?? [])]) deps[path] = loaded.times[path] ?? null;
     const id = pending.add(op, result.summary, deps);
     return textResult(
       `Change ${id} (NOT applied yet):\n${result.summary.join('\n')}\n\nShow this to the user. To write it, call apply_changes with ["${id}"], together with any other changes you prepared for this request.`,

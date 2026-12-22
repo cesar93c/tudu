@@ -8,7 +8,7 @@
 // own copy is saved; Yogurt's file never changes), and the transcript replaced by pasted text.
 
 import { getNote } from '../notes.js';
-import { candidatesFor, joinMeeting, joinableMeetings, meetingIndex, meetingSearchText, pastedTranscript, summaryText, separateMeeting, startMeetingNote, suggestionForNote, turnDown, yogurtId } from '../meetings.js';
+import { AI_SUMMARY_LABEL, addYogurtNotes, candidatesFor, joinMeeting, joinableMeetings, meetingIndex, meetingSearchText, pastedTranscript, summaryText, separateMeeting, startMeetingNote, suggestionForNote, turnDown, yogurtId, yogurtNotesInNote } from '../meetings.js';
 import { fill, h, icon } from './dom.js';
 import { closePopover, menuButtonAttrs, openPopover } from './popover.js';
 
@@ -49,10 +49,15 @@ function ownText(ctx, path) {
   return undefined;
 }
 
-/** The user's copy of a meeting's summary or transcript, if the note has one and it's been read. */
+/**
+ * The user's copy of a meeting's summary or transcript, if the note has one and it's been read (a
+ * summary as summaryText shows it).
+ */
 export const ownOf = (ctx, note, kind) => {
   const text = note[kind] ? ownText(ctx, note[kind]) : null;
-  return typeof text === 'string' ? text : null;
+  if (typeof text !== 'string') return null;
+  const meeting = kind === 'summary' ? meetingsOf(ctx).meetingOf(note) : null;
+  return meeting ? summaryText(meeting, text) : text;
 };
 
 /** Meetings in the current notes (built once per render). */
@@ -89,7 +94,17 @@ export function noteToOpen(ctx, noteId, { keep = false } = {}) {
   const note = getNote(ctx.store.data, noteId);
   if (!note) return noteId;
   const index = meetingsOf(ctx);
-  if (!index.isLoose(note)) return noteId;
+  if (!index.isLoose(note)) {
+    // A joined note: what was typed in Yogurt goes into it the first time (see addYogurtNotes).
+    const meeting = index.meetingOf(note);
+    if (meeting && !yogurtId(note) && !yogurtNotesInNote(note, meeting)) {
+      ctx.store.update((data) => {
+        const live = getNote(data, noteId);
+        if (live) addYogurtNotes(live, meeting);
+      });
+    }
+    return noteId;
+  }
   const meeting = /** @type {Meeting} */ (index.meetingOf(note));
   let id = noteId;
   ctx.store.update((data) => {
@@ -129,13 +144,15 @@ export function meetingChip(meeting, today) {
 // ---- Joining -------------------------------------------------------------------
 
 /** What joining or separating changes in a note, to put it back on Undo. @param {Note} note */
-const snapshot = (note) => structuredClone({ title: note.title, values: note.values, meeting: note.meeting, summary: note.summary, transcript: note.transcript, notMeeting: note.notMeeting });
+const snapshot = (note) =>
+  structuredClone({ title: note.title, body: note.body, values: note.values, meeting: note.meeting, summary: note.summary, summaryMark: note.summaryMark, transcript: note.transcript, yogurtNotesAdded: note.yogurtNotesAdded, notMeeting: note.notMeeting });
 
 /** @param {Note} note @param {ReturnType<typeof snapshot>} saved */
 function restore(note, saved) {
   note.title = saved.title;
+  if (saved.body !== undefined) note.body = saved.body; // joining may add the notes typed in Yogurt
   note.values = saved.values;
-  for (const key of /** @type {const} */ (['meeting', 'summary', 'transcript', 'notMeeting'])) {
+  for (const key of /** @type {const} */ (['meeting', 'summary', 'summaryMark', 'transcript', 'yogurtNotesAdded', 'notMeeting'])) {
     if (saved[key] === undefined) delete note[key];
     else /** @type {any} */ (note)[key] = saved[key];
   }
@@ -190,7 +207,8 @@ export function join(ctx, noteId, meeting, file) {
 function separate(ctx, noteId) {
   const note = getNote(ctx.store.data, noteId);
   if (!note) return;
-  const saved = snapshot(note);
+  // Separating leaves the text as it is: Undo doesn't touch it either.
+  const saved = { ...snapshot(note), body: undefined };
   ctx.store.update((data) => {
     const live = getNote(data, noteId);
     if (live) separateMeeting(live);
@@ -309,7 +327,7 @@ export function meetingParts() {
   };
 }
 
-/** Frees the open note's read-only editor. @param {{ meeting?: MeetingState }} state */
+/** Frees the open note's Summary/Transcript editor. @param {{ meeting?: MeetingState }} state */
 export function closeMeetingParts(state) {
   state.meeting?.api?.destroy();
   if (state.meeting) state.meeting.api = null;
@@ -472,6 +490,8 @@ export function meetingCopy(ctx, state, note) {
   return {
     bodyHeading: 'My notes',
     sections: [
+      // Already in My notes once added there (addYogurtNotes).
+      ...(yogurtNotesInNote(note, meeting) ? [] : [{ heading: 'Typed in Yogurt', markdown: meeting.yogurtNotes }]),
       { heading: 'Summary', markdown: ownOf(ctx, note, 'summary') ?? summaryText(meeting) },
       { heading: 'Transcript', markdown: ownOf(ctx, note, 'transcript') ?? meeting.transcript },
     ],
@@ -509,7 +529,8 @@ function renderExtra(ctx, state, note, meeting, el) {
     head = h('div', { class: 'note-extra-head' }, h('p', { class: 'banner banner-error small' }, `Your ${name} (${path}) is missing, so this is Yogurt’s.`), replace, back);
   } else if (path) {
     source = 'own';
-    head = h('div', { class: 'note-extra-head' }, h('span', { class: 'muted small' }, `Your ${name} · Yogurt’s stays as it was`), replace, back);
+    const ai = kind === 'summary' && note.summaryMark ? `${AI_SUMMARY_LABEL}${markDate(note.summaryMark.at)}` : '';
+    head = h('div', { class: 'note-extra-head' }, h('span', { class: 'muted small' }, ai || `Your ${name} · Yogurt’s stays as it was`), replace, back);
   } else {
     const from = editable ? 'From Yogurt · your changes are saved as your own copy' : 'From Yogurt';
     head = h(
@@ -520,7 +541,8 @@ function renderExtra(ctx, state, note, meeting, el) {
       kind === 'summary' && note.transcript ? h('span', { class: 'muted small' }, 'Written by Yogurt from its own transcript, not yours.') : null,
     );
   }
-  const markdown = source === 'own' ? /** @type {string} */ (own) : source === 'yogurt' ? yogurt : '';
+  const mine = kind === 'summary' && typeof own === 'string' ? summaryText(meeting, own) : own;
+  const markdown = source === 'own' ? /** @type {string} */ (mine) : source === 'yogurt' ? yogurt : '';
 
   if (!ui.headEl || ui.headEl.parentElement !== el) {
     ui.headEl = h('div');
@@ -586,6 +608,13 @@ function renderExtra(ctx, state, note, meeting, el) {
         h('textarea', { id, class: 'note-markdown', rows: '14', value: markdown, oninput: (e) => save(e.target.value) }),
       );
     });
+}
+
+/** " · Dec 22, 3:10 PM" for the AI summary's date ("" without one). @param {string} at */
+function markDate(at) {
+  const date = new Date(at);
+  if (!at || Number.isNaN(date.getTime())) return '';
+  return ` · ${date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
 }
 
 /** What the panel's editor shows: rebuilt only when this changes. */

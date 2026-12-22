@@ -254,7 +254,25 @@ export function joinMeeting(note, meeting, file) {
   for (const [fieldId, value] of Object.entries(file.values ?? {})) {
     if (!note.values[fieldId]) note.values[fieldId] = Array.isArray(value) ? [...value] : value;
   }
+  addYogurtNotes(note, meeting);
 }
+
+/**
+ * Adds what the user typed in Yogurt's notes during the meeting to the end of their note, once per
+ * meeting: from then on it's their text, to edit or delete like the rest (`yogurtNotesAdded`
+ * remembers it, so it isn't added again). Returns whether it added anything.
+ * @param {Note} note the user's note (not Yogurt's file) @param {Meeting} meeting
+ */
+export function addYogurtNotes(note, meeting) {
+  const text = meeting.yogurtNotes.trim();
+  if (!text || yogurtId(note) || note.yogurtNotesAdded === meeting.id) return false;
+  note.yogurtNotesAdded = meeting.id;
+  note.body = note.body.trim() ? `${note.body.replace(/\s+$/, '')}\n\n${text}\n` : `${text}\n`;
+  return true;
+}
+
+/** Whether the notes typed in Yogurt are already in the user's note (added by addYogurtNotes). @param {Note} note @param {Meeting} meeting */
+export const yogurtNotesInNote = (note, meeting) => !meeting.yogurtNotes.trim() || note.yogurtNotesAdded === meeting.id;
 
 /**
  * Turns a joined note back into a plain note, and stops suggesting that meeting for it.
@@ -264,6 +282,7 @@ export function separateMeeting(note) {
   const id = note.meeting;
   delete note.meeting;
   delete note.summary;
+  delete note.summaryMark;
   delete note.transcript;
   if (id) note.notMeeting = [...new Set([...(note.notMeeting ?? []), id])];
 }
@@ -286,24 +305,67 @@ export function startMeetingNote(data, meeting, file) {
   const note = addNote(data, { title: meeting.title || file.title, values: structuredClone(file.values ?? {}) });
   note.meeting = meeting.id;
   note.draft = true;
+  addYogurtNotes(note, meeting);
   return note;
 }
 
+/** The heading the notes typed in Yogurt had at the end of the Summary tab (2026-12-22, a few hours). */
+const OLD_YOGURT_NOTES = '## Notes typed in Yogurt';
+
 /**
- * The Summary tab's text: Yogurt's summary, then the notes typed in Yogurt (under their heading).
- * @param {Meeting} meeting
+ * The Summary tab's text: the user's own summary if given, else Yogurt's. The notes typed in Yogurt
+ * show in My notes instead. A copy saved while they still showed at the end of the summary has them
+ * taken off again (only when they match the meeting's, so nothing the user wrote is lost).
+ * @param {Meeting} meeting @param {string | null} [own]
  */
-export function summaryText(meeting) {
-  let markdown = meeting.summary;
-  if (meeting.yogurtNotes) markdown += `${markdown ? '\n\n' : ''}## Notes typed in Yogurt\n\n${meeting.yogurtNotes}`;
-  return markdown;
+export function summaryText(meeting, own = null) {
+  if (own === null) return meeting.summary;
+  const tail = `${OLD_YOGURT_NOTES}\n\n${meeting.yogurtNotes}`.trim();
+  const text = own.replace(/\s+$/, '');
+  return meeting.yogurtNotes && text.endsWith(tail) ? text.slice(0, -tail.length).replace(/\s+$/, '') : own;
 }
+
+/** Who writes the AI summary's mark (`summary-by:`). */
+export const AI_SUMMARY_BY = 'tudu-mcp';
+/** What the Summary tab says above a summary written that way. */
+export const AI_SUMMARY_LABEL = 'AI generated summary by TuDú MCP';
+
+/**
+ * A short fingerprint of a transcript, for the AI summary's mark: the summary is of this text.
+ * FNV-1a over the text with its line ends and surrounding blank space evened out.
+ * @param {string} text
+ */
+export function transcriptHash(text) {
+  let hash = 0x811c9dc5;
+  for (const char of text.replace(/\r\n?/g, '\n').trim()) hash = Math.imul(hash ^ /** @type {number} */ (char.codePointAt(0)), 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, '0');
+}
+
+/**
+ * Whether a meeting's transcript is waiting for an AI summary: it has one, and the note has no
+ * mark for this transcript (none yet, or the transcript changed since).
+ * @param {Note} note the user's note (or Yogurt's file when nobody joined it) @param {string} transcript the one shown
+ * @returns {'new' | 'changed' | null}
+ */
+export function summaryWanted(note, transcript) {
+  if (!transcript.trim()) return null;
+  const mark = note.summaryMark;
+  if (!mark) return 'new';
+  return mark.of === transcriptHash(transcript) ? null : 'changed';
+}
+
+/**
+ * What a note can have its own copy of: its meeting's summary or transcript (each a note key
+ * pointing to a file in notes/attachments/).
+ * @typedef {'summary' | 'transcript'} OwnKind
+ */
+export const OWN_KINDS = /** @type {const} */ (['summary', 'transcript']);
 
 /**
  * The file name, in notes/attachments/, of a note's own copy of its meeting's summary or transcript:
  * the one it already has (edits replace it), else "<note>-summary.md" or "<note>-transcript.md",
  * numbered past the names in `taken`.
- * @param {Note} note @param {'summary' | 'transcript'} kind @param {Set<string>} taken
+ * @param {Note} note @param {OwnKind} kind @param {Set<string>} taken
  */
 export function ownCopyName(note, kind, taken) {
   const own = /^attachments\/([^/]+)$/.exec(note[kind] ?? '')?.[1];
@@ -316,13 +378,12 @@ export function ownCopyName(note, kind, taken) {
 
 /**
  * The text search looks in for a meeting: its summary, notes typed in Yogurt and transcript.
- * `own`: the user's copies (an edited summary, which includes the notes typed in Yogurt; an edited
- * or pasted transcript), used instead of Yogurt's.
+ * `own`: the user's copies (an edited summary; an edited or pasted transcript), used instead of
+ * Yogurt's. The notes typed in Yogurt are always searched.
  * @param {Meeting} meeting @param {{ summary?: string | null, transcript?: string | null }} [own]
  */
 export function meetingSearchText(meeting, own = {}) {
-  const summary = typeof own.summary === 'string' ? [own.summary] : [meeting.summary, meeting.yogurtNotes];
-  return [meeting.title, meeting.attendees.join(' '), ...summary, own.transcript ?? meeting.transcript].filter(Boolean).join('\n');
+  return [meeting.title, meeting.attendees.join(' '), own.summary ?? meeting.summary, meeting.yogurtNotes, own.transcript ?? meeting.transcript].filter(Boolean).join('\n');
 }
 
 /**

@@ -12,6 +12,7 @@
 //   aliases: [kick]           ← keys TuDú doesn't use are kept as they were
 //   meeting: 6c1f…            ← joined to a meeting recorded by Yogurt (see meetings.js)
 //   summary: attachments/…    ← the user's own copy of its summary (transcript: likewise)
+//   summary-by: tudu-mcp      ← the summary was written by AI (summary-of: which transcript; summary-at: when)
 //   ---
 //
 //   ## Decisions …
@@ -26,19 +27,22 @@ import { ensureOption, getField, uid, valuesOf } from './model.js';
  *   `readValue` is what TuDú would write for it, so an unchanged value keeps its original lines.)
  * @typedef {{ id: string, title: string, body: string, created: string, updated: string, pinned: boolean,
  *   values: Record<string, string | string[]>, file: string | null, fileTitle: string | null,
- *   header: HeaderEntry[], draft?: boolean, meeting?: string, summary?: string, transcript?: string, notMeeting?: string[] }} Note
+ *   header: HeaderEntry[], draft?: boolean, meeting?: string, summary?: string, summaryMark?: SummaryMark, transcript?: string, yogurtNotesAdded?: string,
+ *   notMeeting?: string[] }} Note
  *   (`file`: its file name in notes/, null until first saved. `fileTitle`: the title the file was named
  *   after, so only a title the user changes renames the file. `header`: the header as read.
  *   `draft`: a new note nothing was written in yet; it isn't saved, and is dropped if closed empty.
  *   `meeting`: the Yogurt meeting it's joined to; `summary` / `transcript`: the user's own copy of
  *   the meeting's summary or transcript (edited, or a transcript pasted), used instead of Yogurt's
- *   (a path like "attachments/x-transcript.md"); `notMeeting`: meetings never to suggest for it.
- *   See meetings.js.)
+ *   (a path like "attachments/x-transcript.md"); `summaryMark`: the summary was written by AI
+ *   (by whom, of which transcript, when); `notMeeting`: meetings never to suggest for it. See
+ *   meetings.js.)
+ * @typedef {{ by: string, of: string, at: string }} SummaryMark
  */
 
 export const NOTES_DIR = 'notes';
 export const ATTACHMENTS_DIR = 'attachments';
-const NOTE_KEYS = ['id', 'title', 'created', 'updated', 'pinned', 'meeting', 'summary', 'transcript', 'not-meeting'];
+const NOTE_KEYS = ['id', 'title', 'created', 'updated', 'pinned', 'meeting', 'summary', 'summary-by', 'summary-of', 'summary-at', 'transcript', 'yogurt-notes-added', 'not-meeting'];
 
 /** Fields notes use: exactly the same as tasks. @param {import('./model.js').Data} data */
 export function noteFields(data) {
@@ -94,7 +98,10 @@ export function noteFromFile(data, fileName, text, fallbackDate = new Date(0).to
   const created = str(get('created')) ?? fallbackDate;
   const meeting = str(get('meeting'));
   const summary = str(get('summary'));
+  const summaryBy = str(get('summary-by'));
+  const summaryOf = str(get('summary-of'));
   const transcript = str(get('transcript'));
+  const yogurtNotesAdded = str(get('yogurt-notes-added'));
   const declined = get('not-meeting');
   const notMeeting = (Array.isArray(declined) ? declined : [declined]).filter((v) => typeof v === 'string' && v.trim());
   return {
@@ -110,7 +117,9 @@ export function noteFromFile(data, fileName, text, fallbackDate = new Date(0).to
     header: entries,
     ...(meeting ? { meeting } : {}),
     ...(summary ? { summary } : {}),
+    ...(summaryBy && summaryOf ? { summaryMark: { by: summaryBy, of: summaryOf, at: str(get('summary-at')) ?? '' } } : {}),
     ...(transcript ? { transcript } : {}),
+    ...(yogurtNotesAdded ? { yogurtNotesAdded } : {}),
     ...(notMeeting.length ? { notMeeting } : {}),
   };
 }
@@ -130,7 +139,11 @@ export function noteToFile(data, note) {
     ['pinned', note.pinned],
     ['meeting', note.meeting ?? null],
     ['summary', note.summary ?? null],
+    ['summary-by', note.summaryMark?.by ?? null],
+    ['summary-of', note.summaryMark?.of ?? null],
+    ['summary-at', note.summaryMark?.at || null],
     ['transcript', note.transcript ?? null],
+    ['yogurt-notes-added', note.yogurtNotesAdded ?? null],
     ['not-meeting', note.notMeeting?.length ? note.notMeeting : null],
   ];
   const kept = new Set();

@@ -8,7 +8,8 @@ import { splitPastedLines } from '../src/paste.js';
 import { parseQuickAdd } from '../src/quickadd.js';
 import { normalize } from '../src/search.js';
 import { UserError, clip, dateFrom, fieldByName, optionByLabel, valuesText } from './common.js';
-import { PARTS, meetingView, noteToChange, setOwnCopy } from './meetings.js';
+import { AI_SUMMARY_BY, transcriptHash } from '../src/meetings.js';
+import { PARTS, meetingView, noteToChange, ownFile, setOwnCopy } from './meetings.js';
 
 /** @typedef {import('../src/model.js').Data} Data */
 /** @typedef {import('../src/notes.js').Note} Note */
@@ -19,9 +20,10 @@ import { PARTS, meetingView, noteToChange, setOwnCopy } from './meetings.js';
  *   in notes/attachments/ (see meetings.js).
  */
 /**
- * @typedef {{ summary: string[], notes: string[], files?: { path: string, text: string }[] }} Result
+ * @typedef {{ summary: string[], notes: string[], files?: { path: string, text: string }[], reads?: string[] }} Result
  *   notes: ids of the notes whose files change. files: other files to write (the user's copies of a
- *   meeting's summary or transcript), by path in the folder.
+ *   meeting's summary or transcript), by path in the folder. reads: other files the change was
+ *   worked out from (a meeting's transcript): if they change before it's applied, it isn't.
  */
 
 export const CHANGE_TTL_MS = 30 * 60 * 1000;
@@ -38,6 +40,7 @@ export const OPERATIONS = {
   append_to_note: appendToNote,
   update_note: updateNote,
   note_to_tasks: noteToTasks,
+  set_meeting_summary: setMeetingSummary,
   add_field: addNewField,
 };
 
@@ -374,6 +377,48 @@ function noteToTasks(data, { id, items, part }, ctx) {
     made.unshift(addTask(data, { title: parsed.title || line, description: `From note “${note.title || 'Untitled'}”`, values }));
   }
   return { summary: [`From note ${quote(note.title)}:`, ...made.map((t) => `  New task: ${quote(t.title)}${withValues(data, t)}`)], notes: [] };
+}
+
+/**
+ * Writes an AI summary of a meeting (docs/specs/meeting-summaries.md): it replaces the summary the
+ * meeting shows (Yogurt's, an earlier AI one, or one the user edited), saved as the user's copy,
+ * with the mark (who wrote it, of which transcript, when). A title only replaces one that's blank
+ * or generic: the prompt decides that and passes it only then. Yogurt's file isn't changed.
+ * @param {Data} data @param {{ id: string, markdown: string, title?: string }} args @param {Ctx} ctx
+ */
+function setMeetingSummary(data, { id, markdown, title }, ctx) {
+  const text = String(markdown ?? '').trim();
+  if (!text) throw new UserError('The summary is empty.');
+  const asked = noteById(data, id);
+  const view = meetingView(data, ctx.own ?? {});
+  const before = view.meetingOf(view.resolve(asked));
+  if (!before) throw new UserError(`Note ${quote(asked.title)} isn’t a meeting recorded with Yogurt.`);
+  if (!before.transcript.trim()) throw new UserError(`Meeting ${quote(before.meeting.title || asked.title)} has no transcript to summarize.`);
+  const { note, started } = noteToChange(data, asked, ctx.now);
+  const replaced = before.summaryFrom === 'ai' ? 'an earlier AI summary' : before.summaryFrom === 'user' ? 'the summary the user edited' : 'Yogurt’s summary';
+  const lines = [];
+  const newTitle = typeof title === 'string' ? title.trim() : '';
+  if (newTitle && newTitle !== note.title) {
+    lines.push(`  Title: ${quote(note.title)} → ${quote(newTitle)}`);
+    note.title = newTitle; // first, so a new summary file is named after it
+  }
+  const files = [setOwnCopy(note, 'summary', `${text}\n`, { own: (ctx.own ??= {}), attachments: (ctx.attachments ??= new Set()) })];
+  note.summaryMark = { by: AI_SUMMARY_BY, of: transcriptHash(before.transcript), at: ctx.now };
+  note.updated = ctx.now;
+  // The transcript it summarizes: if it changes before this is applied, this isn't.
+  const yogurtFile = view.index.files.get(before.meeting.id)?.note.file;
+  const reads = [yogurtFile ? `notes/${yogurtFile}` : null, before.yours.transcript && note.transcript ? ownFile(note.transcript) : null].filter((p) => p !== null);
+  return {
+    summary: [
+      `Meeting ${quote(before.meeting.title || note.title)}: AI summary, replacing ${replaced}`,
+      ...(started ? ['  (Starts the user’s note for this meeting, joined to it: Yogurt’s file is never changed.)'] : []),
+      ...lines,
+      ...bodyPreview(text),
+    ],
+    notes: [note.id],
+    files,
+    reads: /** @type {string[]} */ (reads),
+  };
 }
 
 // ---- Fields ---------------------------------------------------------------------

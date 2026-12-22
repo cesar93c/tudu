@@ -10,7 +10,7 @@
 // at a meeting goes to the user's side instead: text to the user's note (started, already joined,
 // when there's none yet), and changes to the summary or transcript to the user's own copies.
 
-import { meetingIndex, meetingSearchText, ownCopyName, startMeetingNote, summaryText, yogurtId } from '../src/meetings.js';
+import { OWN_KINDS, meetingIndex, meetingSearchText, ownCopyName, startMeetingNote, summaryText, summaryWanted, yogurtId, yogurtNotesInNote } from '../src/meetings.js';
 import { ATTACHMENTS_DIR, NOTES_DIR } from '../src/notes.js';
 
 /** @typedef {import('../src/model.js').Data} Data */
@@ -25,6 +25,8 @@ import { ATTACHMENTS_DIR, NOTES_DIR } from '../src/notes.js';
 
 export const PARTS = /** @type {const} */ (['notes', 'summary', 'transcript']);
 
+export { OWN_KINDS };
+
 /** A note's pointer to its own copy, if it's one the connector may read and write. @param {unknown} path */
 export const isOwnPath = (path) => typeof path === 'string' && /^attachments\/[^/\\]+$/.test(path) && !path.includes('..');
 
@@ -37,7 +39,7 @@ export const ownFile = (path) => `${NOTES_DIR}/${path}`;
  */
 export function meetingView(data, own = {}) {
   const index = meetingIndex(data.notes);
-  /** @param {Note} note @param {'summary' | 'transcript'} kind */
+  /** @param {Note} note @param {import('../src/meetings.js').OwnKind} kind */
   const ownText = (note, kind) => {
     const path = note[kind];
     return !yogurtId(note) && isOwnPath(path) && typeof own[/** @type {string} */ (path)] === 'string' ? /** @type {string} */ (own[/** @type {string} */ (path)]) : null;
@@ -55,13 +57,23 @@ export function meetingView(data, own = {}) {
       if (!meeting) return null;
       const summary = ownText(note, 'summary');
       const transcript = ownText(note, 'transcript');
+      const shownTranscript = transcript ?? meeting.transcript;
       return {
         meeting,
         /** The user's notes: their note's text, or nothing for a meeting nobody joined yet. */
         notes: yogurtId(note) ? '' : note.body,
-        summary: summary ?? summaryText(meeting),
-        transcript: transcript ?? meeting.transcript,
+        /**
+         * What the user typed in Yogurt's notes during the meeting, when it isn't in their notes
+         * yet (the app adds it there once: see addYogurtNotes); else "".
+         */
+        yogurtNotes: !yogurtId(note) && yogurtNotesInNote(note, meeting) ? '' : meeting.yogurtNotes,
+        summary: summaryText(meeting, summary),
+        transcript: shownTranscript,
         yours: { summary: summary !== null, transcript: transcript !== null },
+        /** Who wrote the summary: AI (TuDú MCP), the user (edited), or Yogurt. */
+        summaryFrom: note.summaryMark && summary !== null ? 'ai' : summary !== null ? 'user' : 'yogurt',
+        /** Whether it waits for an AI summary: 'new', 'changed' (the transcript changed since), or null. */
+        wanted: summaryWanted(note, shownTranscript),
       };
     },
     /** The note an id stands for: Yogurt's file of a joined meeting stands for the joined note. @param {Note} note */
@@ -103,7 +115,7 @@ export function noteToChange(data, note, now) {
 /**
  * Saves new text for a meeting note's summary or transcript as the user's own copy: the file it
  * already has, or a new one (named as the app names it). Returns the file to write.
- * @param {Note} note the user's note (not Yogurt's file) @param {'summary' | 'transcript'} kind
+ * @param {Note} note the user's note (not Yogurt's file) @param {import('../src/meetings.js').OwnKind} kind
  * @param {string} text @param {{ own: OwnTexts, attachments: Set<string> }} folder
  * @returns {{ path: string, text: string }}
  */

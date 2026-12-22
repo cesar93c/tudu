@@ -8,7 +8,8 @@ import { activeFilterCount } from '../src/query.js';
 import { matchesSearch } from '../src/search.js';
 import {
   captionsToTranscript, candidatesFor, isAutomaticTitle, isCaptionFile, joinMeeting, joinableMeetings, meetingIndex, meetingSearchText,
-  pastedTranscript, readMeeting, separateMeeting, startMeetingNote, suggestionForNote, summaryLine, turnDown, yogurtId,
+  pastedTranscript, readMeeting, separateMeeting, startMeetingNote, suggestionForNote, summaryLine, turnDown, yogurtId, yogurtNotesInNote,
+  AI_SUMMARY_BY, addYogurtNotes, summaryText, summaryWanted, transcriptHash,
 } from '../src/meetings.js';
 
 /** A meeting file the way Yogurt's "save a copy to a folder" writes it (Spanish interface). */
@@ -150,7 +151,7 @@ test('joining: the note keeps its text, takes the title if it was automatic, and
   joinMeeting(note, /** @type {any} */ (readMeeting(file)), file);
   assert.equal(note.meeting, 'mtg-1');
   assert.equal(note.title, 'Kickoff ClientX');
-  assert.equal(note.body, 'Mis apuntes');
+  assert.equal(note.body, `Mis apuntes\n\n${readMeeting(file)?.yogurtNotes.trim()}\n`, 'and what was typed in Yogurt is added at the end');
   assert.equal(note.notMeeting, undefined);
   assert.ok(note.values.project);
   assert.equal(note.values.owner, 'someone');
@@ -199,7 +200,7 @@ test('opening a loose meeting starts a draft note joined to it', () => {
   assert.equal(note.meeting, 'mtg-1');
   assert.equal(note.title, 'Kickoff ClientX');
   assert.equal(note.draft, true);
-  assert.equal(note.body, '');
+  assert.equal(note.body, `${readMeeting(file)?.yogurtNotes.trim()}\n`, 'it starts with what was typed in Yogurt');
 });
 
 test('meeting, transcript and not-meeting keys round-trip through the note file, other keys kept', () => {
@@ -272,7 +273,8 @@ test('search finds a joined note by the meeting’s summary and transcript', () 
   assert.ok(!matchesSearch(note, 'arranquemos', data, '2026-12-21'), 'the pasted transcript replaces Yogurt’s');
   note.searchText = meetingSearchText(/** @type {any} */ (readMeeting(file)), { summary: 'Resumen corregido' });
   assert.ok(matchesSearch(note, 'corregido', data, '2026-12-21'));
-  assert.ok(!matchesSearch(note, 'contabilidad', data, '2026-12-21'), 'the edited summary replaces Yogurt’s, notes typed in Yogurt included');
+  assert.ok(!matchesSearch(note, 'viernes', data, '2026-12-21'), 'the edited summary replaces Yogurt’s');
+  assert.ok(matchesSearch(note, 'contabilidad', data, '2026-12-21'), 'the notes typed in Yogurt are still searched');
   assert.ok(matchesSearch(note, 'arranquemos', data, '2026-12-21'), 'Yogurt’s transcript still searched');
 });
 
@@ -295,6 +297,35 @@ test('the user’s own summary and transcript are kept in the note’s header, a
   assert.equal(back.transcript, undefined);
 });
 
+test('what was typed in Yogurt goes into the user’s note once, as their own text', () => {
+  const data = createDefaultData();
+  const file = fileNote(data);
+  const meeting = /** @type {any} */ (readMeeting(file));
+  assert.ok(meeting.yogurtNotes.trim(), 'the sample meeting has notes typed in Yogurt');
+  const typed = meeting.yogurtNotes.trim();
+
+  // Joining a note that has text: added at the end, and remembered in the header.
+  const note = plain(data, 'Kickoff', '2026-12-21T14:01');
+  note.body = 'Lo mío\n';
+  joinMeeting(note, meeting, file);
+  assert.equal(note.body, `Lo mío\n\n${typed}\n`);
+  assert.ok(yogurtNotesInNote(note, meeting));
+  const back = noteFromFile(data, 'Kickoff.md', noteToFile(data, note));
+  assert.equal(back.yogurtNotesAdded, meeting.id);
+
+  // Never twice: not when opened again, nor after the user deleted it.
+  back.body = 'Lo mío\n';
+  assert.equal(addYogurtNotes(back, meeting), false);
+  assert.equal(back.body, 'Lo mío\n');
+
+  // A note started for the meeting starts with them; Yogurt's own file never changes.
+  const started = startMeetingNote(data, meeting, file);
+  assert.equal(started.body, `${typed}\n`);
+  const before = file.body;
+  assert.equal(addYogurtNotes(file, meeting), false);
+  assert.equal(file.body, before);
+});
+
 test('Filters › Type is kept by views, compared, and counted as a filter', () => {
   const config = normalizeViewConfig({ ...defaultViewConfig(), noteType: 'meetings' });
   assert.equal(config.noteType, 'meetings');
@@ -304,3 +335,31 @@ test('Filters › Type is kept by views, compared, and counted as a filter', () 
   assert.equal(activeFilterCount(config), 1);
   assert.equal(activeFilterCount(defaultViewConfig()), 0);
 });
+
+test('the Summary tab: Yogurt’s summary or the user’s, without the notes typed in Yogurt', () => {
+  const m = /** @type {any} */ (readMeeting(fileNote(createDefaultData())));
+  assert.equal(summaryText(m), m.summary);
+  assert.ok(!summaryText(m).includes('contabilidad'), 'the notes typed in Yogurt show in My notes');
+  assert.equal(summaryText(m, 'Mío'), 'Mío');
+  // A copy saved while those notes still showed at the end of the summary loses them again…
+  assert.equal(summaryText(m, '## Presupuesto\n\n- Editado\n\n## Notes typed in Yogurt\n\nLlamar a contabilidad\n'), '## Presupuesto\n\n- Editado');
+  // …but only when they're exactly the meeting's.
+  const changed = '## A\n\n## Notes typed in Yogurt\n\nOtra cosa';
+  assert.equal(summaryText(m, changed), changed);
+});
+
+test('AI summary mark: kept in the header, tied to the transcript it summarized', () => {
+  const data = createDefaultData();
+  const note = plain(data, 'Kickoff', '2026-12-21T14:01');
+  assert.equal(summaryWanted(note, ''), null, 'no transcript: nothing to summarize');
+  assert.equal(summaryWanted(note, 'Hola'), 'new');
+  note.summaryMark = { by: AI_SUMMARY_BY, of: transcriptHash('Hola\r\n'), at: '2026-12-22T15:10:00.000Z' };
+  assert.equal(summaryWanted(note, 'Hola'), null, 'line ends and blank space around don’t count');
+  assert.equal(summaryWanted(note, 'Hola, ¿cómo va?'), 'changed');
+  const back = noteFromFile(data, 'Kickoff.md', noteToFile(data, note));
+  assert.deepEqual(back.summaryMark, note.summaryMark);
+  assert.match(noteToFile(data, note), /^summary-by: tudu-mcp$/m);
+  separateMeeting(back);
+  assert.equal(back.summaryMark, undefined);
+});
+

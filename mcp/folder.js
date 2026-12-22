@@ -8,7 +8,7 @@ import { normalizeData, uid } from '../src/model.js';
 import { yogurtId } from '../src/meetings.js';
 import { ATTACHMENTS_DIR, NOTES_DIR, getNote, needsRename, noteFromFile, noteToFile, uniqueFileName } from '../src/notes.js';
 import { UserError } from './common.js';
-import { isOwnPath, ownFile } from './meetings.js';
+import { OWN_KINDS, isOwnPath, ownFile } from './meetings.js';
 
 const TODOS = 'todos.json';
 
@@ -61,7 +61,7 @@ export function loadFolder(root) {
   /** @type {import('./meetings.js').OwnTexts} */
   const own = {};
   for (const note of data.notes) {
-    for (const kind of /** @type {const} */ (['summary', 'transcript'])) {
+    for (const kind of OWN_KINDS) {
       const pointer = note[kind];
       if (!isOwnPath(pointer) || pointer in own) continue;
       const path = ownFile(/** @type {string} */ (pointer));

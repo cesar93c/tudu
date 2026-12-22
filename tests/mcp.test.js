@@ -88,11 +88,11 @@ test('initialize, list tools and prompts', async () => {
   assert.equal(init.result.protocolVersion, '2025-06-18');
   assert.match(init.result.instructions, /apply_changes/);
   const tools = (await call('tools/list')).result.tools.map((t) => t.name);
-  for (const name of ['list_tasks', 'list_fields', 'run_view', 'search_notes', 'get_notes', 'quick_add', 'update_task', 'complete_task', 'add_subtask', 'add_comment', 'create_note', 'append_to_note', 'update_note', 'note_to_tasks', 'add_field', 'apply_changes']) {
+  for (const name of ['list_tasks', 'list_fields', 'run_view', 'search_notes', 'get_notes', 'list_meetings_to_summarize', 'set_meeting_summary', 'quick_add', 'update_task', 'complete_task', 'add_subtask', 'add_comment', 'create_note', 'append_to_note', 'update_note', 'note_to_tasks', 'add_field', 'apply_changes']) {
     assert.ok(tools.includes(name), name);
   }
   const prompts = (await call('prompts/list')).result.prompts.map((p) => p.name);
-  assert.deepEqual(prompts, ['suggest_tags', 'capture']);
+  assert.deepEqual(prompts, ['suggest_tags', 'summarize_meetings', 'capture']);
   const prompt = await call('prompts/get', { name: 'suggest_tags', arguments: { fields: 'Owner' } });
   assert.match(prompt.result.messages[0].content.text, /missing: \["Owner"\]/);
   assert.equal((await call('nope')).error.code, -32601);
@@ -516,3 +516,107 @@ test('the connector refuses to write a Yogurt meeting file', () => {
   assert.throws(() => plannedWrites(loaded, [/** @type {any} */ (file).id]), /Yogurt.s meeting file/);
   rmSync(root, { recursive: true });
 });
+
+test('AI summaries: list what waits, write with the mark, list again when the transcript changes', async () => {
+  const root = makeMeetingFolder();
+  const yogurt2 = read(root, 'notes/2026-12-04 1600 Retro.md');
+  const { tool, call } = await connect(root);
+
+  const first = (await tool('list_meetings_to_summarize')).json();
+  assert.equal(first.total, 2);
+  const byTitle = Object.fromEntries(first.meetings.map((m) => [m.title, m]));
+  assert.deepEqual(Object.keys(byTitle).sort(), ['Kickoff call', 'Retro']);
+  assert.equal(byTitle['Kickoff call'].id, 'n-mine');
+  assert.equal(byTitle['Kickoff call'].summaryNow, 'one edited by the user');
+  assert.equal(byTitle.Retro.summaryNow, 'Yogurt’s');
+  assert.ok(first.transcriptTokens > 0 && first.meetings.every((m) => m.transcriptTokens > 0 && m.why === 'no AI summary yet'));
+  assert.ok(!JSON.stringify(first).includes('Arranquemos'), 'no transcript text');
+  assert.match(first.glossary, /Glosario de reuniones/);
+
+  // The glossary is a note of the user's, returned whole.
+  writeFileSync(join(root, 'notes', 'Glosario de reuniones.md'), '---\nid: n-glossary\ntitle: Glosario de reuniones\n---\n\nR/GA — se escribe así\n');
+  const listed = (await tool('list_meetings_to_summarize')).json();
+  assert.deepEqual(listed.glossary, { title: 'Glosario de reuniones', markdown: 'R/GA — se escribe así\n' });
+
+  // Notes typed in Yogurt come with the user's notes, apart.
+  const [read1] = (await tool('get_notes', { ids: ['n-mine'], parts: ['notes', 'transcript'] })).json().notes;
+  assert.equal(read1.typedInYogurt, undefined, 'this meeting has none');
+
+  const retroId = listed.meetings.find((m) => m.title === 'Retro').id;
+  const kickoff = await tool('set_meeting_summary', { id: 'n-mine', markdown: '## TL;DR\nPresupuesto aprobado.' });
+  assert.match(kickoff.text, /AI summary, replacing the summary the user edited/);
+  const retro = await tool('set_meeting_summary', { id: retroId, markdown: '## TL;DR\nRetro del mes.', title: 'Retro de diciembre' });
+  assert.match(retro.text, /replacing Yogurt’s summary/);
+  assert.match(retro.text, /Starts the user’s note/);
+  assert.match(retro.text, /Title: “Retro” → “Retro de diciembre”/);
+  assert.match((await tool('set_meeting_summary', { id: 'n-groc', markdown: 'x' })).text, /isn’t a meeting/);
+  assert.match((await tool('set_meeting_summary', { id: 'n-mine', markdown: '  ' })).text, /empty/);
+  assert.ok(!(await tool('apply_changes', { ids: [changeId(kickoff.text), changeId(retro.text)] })).isError);
+
+  assert.equal(read(root, 'notes/2026-12-04 1600 Retro.md'), yogurt2, 'Yogurt’s file untouched');
+  assert.equal(read(root, 'notes/attachments/kickoff-call-summary.md'), '## TL;DR\nPresupuesto aprobado.\n');
+  const mine = read(root, 'notes/Kickoff call.md');
+  assert.match(mine, /^summary-by: tudu-mcp$/m);
+  assert.match(mine, /^summary-of: "?[0-9a-f]{8}"?$/m);
+  assert.match(mine, /^summary-at: 2026-/m);
+  const retroNote = read(root, 'notes/Retro de diciembre.md');
+  assert.match(retroNote, /^meeting: mtg-2$/m);
+  assert.match(retroNote, /^summary: attachments\/retro-de-diciembre-summary\.md$/m);
+  assert.equal(read(root, 'notes/attachments/retro-de-diciembre-summary.md'), '## TL;DR\nRetro del mes.\n');
+  assert.equal((await tool('list_meetings_to_summarize')).json().total, 0, 'nothing waits any more');
+  const [summarized] = (await tool('get_notes', { ids: ['n-mine'] })).json().notes;
+  assert.equal(summarized.summary, '## TL;DR\nPresupuesto aprobado.\n');
+  assert.match(summarized.meeting.summary.from, /^AI/);
+
+  // Editing the summary by hand keeps the mark; a changed transcript lists the meeting again.
+  assert.ok(!(await tool('apply_changes', { ids: [changeId((await tool('update_note', { id: 'n-mine', part: 'summary', find: 'aprobado', replace: 'aprobado (USD 10k)' })).text)] })).isError);
+  assert.equal((await tool('list_meetings_to_summarize')).json().total, 0);
+  writeFileSync(join(root, 'notes', '2026-12-04 1400 Kickoff call.md'), yogurtFile('mtg-1', 'Kickoff call', 'Arranquemos, ahora con otro tema.'));
+  const again = (await tool('list_meetings_to_summarize')).json();
+  assert.equal(again.total, 1);
+  assert.equal(again.meetings[0].why, 'the transcript changed since its AI summary');
+  assert.equal(again.meetings[0].summaryNow, 'an earlier AI summary');
+
+  // A summary prepared before the transcript changes isn't applied.
+  const stale = await tool('set_meeting_summary', { id: 'n-mine', markdown: 'Otra' });
+  writeFileSync(join(root, 'notes', '2026-12-04 1400 Kickoff call.md'), yogurtFile('mtg-1', 'Kickoff call', 'Y otra vez distinto.'));
+  utimesSync(join(root, 'notes', '2026-12-04 1400 Kickoff call.md'), new Date(), new Date(Date.now() + 5000));
+  assert.match((await tool('apply_changes', { ids: [changeId(stale.text)] })).text, /changed since/);
+
+  // The prompt: the steps and the user's format, with their name.
+  const prompt = (await call('prompts/get', { name: 'summarize_meetings', arguments: { me: 'Cesar' } })).result.messages[0].content.text;
+  assert.match(prompt, /list_meetings_to_summarize/);
+  assert.match(prompt, /`@Cesar`/);
+  assert.match(prompt, /Room speaker 1/);
+  assert.match(prompt, /## Summary structure/);
+  assert.doesNotMatch((await call('prompts/get', { name: 'summarize_meetings' })).result.messages[0].content.text, /`@/, 'no name: no @ tags');
+  rmSync(root, { recursive: true });
+});
+
+test('notes typed in Yogurt come with the user’s notes', async () => {
+  const root = makeMeetingFolder();
+  writeFileSync(join(root, 'notes', '2026-12-04 1400 Kickoff call.md'), yogurtFile('mtg-1', 'Kickoff call', 'Arranquemos.').replace('## Transcripción', '## Mis notas\n\nLlamar a contabilidad\n\n## Transcripción'));
+  const { tool } = await connect(root);
+  const [mine] = (await tool('get_notes', { ids: ['n-mine'] })).json().notes;
+  assert.equal(mine.typedInYogurt, 'Llamar a contabilidad');
+  assert.ok(!mine.summary.includes('contabilidad'), 'not in the summary any more');
+  const found = (await tool('search_notes', { query: 'contabilidad' })).json().notes.find((n) => n.id === 'n-mine');
+  assert.ok(found.snippets.some((t) => t.startsWith('[Typed in Yogurt]') || t.includes('contabilidad')));
+
+
+  // Once the app has added them to the user's note, they're only there.
+  writeFileSync(join(root, 'notes', 'Kickoff call.md'), readFileSync(join(root, 'notes', 'Kickoff call.md'), 'utf8').replace('meeting: mtg-1\n', 'meeting: mtg-1\nyogurt-notes-added: mtg-1\n'));
+  const added = (await tool('get_notes', { ids: ['n-mine'] })).json().notes[0];
+  assert.equal(added.typedInYogurt, undefined);
+
+  // A note Claude starts for a meeting gets them in its text.
+  writeFileSync(join(root, 'notes', '2026-12-04 1600 Retro.md'), yogurtFile('mtg-2', 'Retro', 'Hablemos.').replace('## Transcripción', '## Mis notas\n\nRevisar el tablero\n\n## Transcripción'));
+  const started = await tool('append_to_note', { id: fileId('2026-12-04 1600 Retro.md'), markdown: 'Algo más' });
+  assert.ok(!(await tool('apply_changes', { ids: [changeId(started.text)] })).isError);
+  const retro = readdirSync(join(root, 'notes')).find((n) => n.startsWith('Retro'));
+  const text = readFileSync(join(root, 'notes', /** @type {string} */ (retro)), 'utf8');
+  assert.match(text, /^yogurt-notes-added: mtg-2$/m);
+  assert.match(text, /Revisar el tablero\n\nAlgo más/);
+  rmSync(root, { recursive: true });
+});
+

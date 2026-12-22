@@ -163,10 +163,18 @@ project: ClientX
     and Transcript, each under a level-2 heading, their own headings one level down; the transcript
     is the one shown (pasted or Yogurt's). With text selected in the tab showing, only that is copied.
 12. **My notes** is the user's text, edited in TuDú's editor. Opening a meeting that isn't joined
-    shows an empty My notes; the first thing written (or a field set) creates the user's note,
+    shows My notes with only what was typed in Yogurt; the first thing written (or a field set) creates the user's note,
     already joined. Closing it without writing anything leaves no file.
-13. **Summary** shows Yogurt's summary followed by Yogurt's "My notes" section when the meeting
-    has one. With no summary yet it says so.
+    What the user typed in Yogurt's own notes during the meeting goes into My notes, as their
+    text (decided with the user 2026-12-22: in their notes, plainly editable, nothing apart): once
+    per meeting, at the end, when the note is joined, started for the meeting, or opened. From
+    then on it's the user's text: edited or deleted, it isn't added again (`yogurt-notes-added:
+    <meeting id>` in the note's header). Yogurt's file isn't changed. Undo of joining takes it out
+    again. A note never opened since (only read by Claude) has it given apart, as
+    `typedInYogurt`.
+13. **Summary** shows Yogurt's summary (or the user's, or an AI summary: see
+    meeting-summaries.md). With no summary yet it says so. A user's copy saved while the notes
+    typed in Yogurt still followed the summary shows without them (only when they match).
 14. **Transcript** shows the transcript, each turn with its speaker and time. It says where it
     comes from ("From Yogurt" or "Your transcript").
 14b. Summary and Transcript are editable, in the same editor as My notes (toolbar, `#`/`@`, images,
